@@ -1,0 +1,2 @@
+vastai[serverless]
+python-dotenv

@@ -1,0 +1,12 @@
+[project]
+name = "qwen-vl-serverless"
+version = "0.1.0"
+description = "Qwen3-VL inference using Vast.ai Serverless"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "vastai[serverless]",
+    "python-dotenv",
+]
+
+[tool.uv]
+package = false

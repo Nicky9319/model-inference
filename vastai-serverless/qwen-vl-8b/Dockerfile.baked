@@ -1,0 +1,36 @@
+# Image variant with Qwen3-VL weights embedded in the image.
+# Build with Docker BuildKit. The model is downloaded into /models during build
+# and is loaded locally at runtime, so workers do not need to contact Hugging Face.
+ARG BASE_IMAGE=vastai/vllm:v0.19.1-cuda-12.9
+FROM ${BASE_IMAGE}
+
+LABEL maintainer="model-inference"
+LABEL description="Qwen3-VL-8B Serverless Inference with baked model weights"
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+
+ARG MODEL_ID=Qwen/Qwen3-VL-8B-Instruct
+ENV MODEL_NAME="/models/Qwen3-VL-8B-Instruct"
+ENV MODEL_LOG="/tmp/qwen-vllm.log"
+ENV MODEL_HEALTH_ENDPOINT=""
+ENV VLLM_DTYPE="bfloat16"
+ENV VLLM_TENSOR_PARALLEL_SIZE="1"
+ENV VLLM_MAX_MODEL_LEN="4096"
+ENV VLLM_MAX_NUM_SEQS="4"
+ENV VLLM_GPU_MEMORY_UTILIZATION="0.90"
+ENV WORKER_PORT="18000"
+ENV PYTHONUNBUFFERED=1
+
+# The token is mounted only for this build step and is not persisted in the
+# resulting image. The model is public, so the secret can usually be omitted.
+RUN --mount=type=secret,id=hf_token,target=/run/secrets/hf_token,required=false \
+    python -c "from pathlib import Path; from huggingface_hub import snapshot_download; secret=Path('/run/secrets/hf_token'); token=secret.read_text().strip() if secret.exists() else None; snapshot_download(repo_id='${MODEL_ID}', local_dir='/models/Qwen3-VL-8B-Instruct', token=token)"
+
+COPY worker.py /opt/qwen/worker.py
+COPY test_inference.py /opt/qwen/test_inference.py
+COPY healthcheck.sh /opt/qwen/healthcheck.sh
+RUN chmod +x /opt/qwen/healthcheck.sh
+
+EXPOSE 18000
+
+ENTRYPOINT ["python", "/opt/qwen/worker.py"]

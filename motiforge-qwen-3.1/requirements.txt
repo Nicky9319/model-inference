@@ -1,0 +1,5 @@
+gradio>=5.0
+llama-cpp-python>=0.3.8
+huggingface_hub>=0.25
+cairosvg>=2.7
+pillow>=10.0
