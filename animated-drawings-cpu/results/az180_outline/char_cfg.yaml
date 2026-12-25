@@ -1,0 +1,83 @@
+height: 853
+skeleton:
+- loc:
+  - 200
+  - 572
+  name: root
+  parent: null
+- loc:
+  - 200
+  - 572
+  name: hip
+  parent: root
+- loc:
+  - 171
+  - 247
+  name: torso
+  parent: hip
+- loc:
+  - 158
+  - 156
+  name: neck
+  parent: torso
+- loc:
+  - 58
+  - 247
+  name: right_shoulder
+  parent: torso
+- loc:
+  - 42
+  - 331
+  name: right_elbow
+  parent: right_shoulder
+- loc:
+  - 33
+  - 414
+  name: right_hand
+  parent: right_elbow
+- loc:
+  - 283
+  - 247
+  name: left_shoulder
+  parent: torso
+- loc:
+  - 316
+  - 331
+  name: left_elbow
+  parent: left_shoulder
+- loc:
+  - 333
+  - 439
+  name: left_hand
+  parent: left_elbow
+- loc:
+  - 142
+  - 581
+  name: right_hip
+  parent: root
+- loc:
+  - 142
+  - 681
+  name: right_knee
+  parent: right_hip
+- loc:
+  - 125
+  - 806
+  name: right_foot
+  parent: right_knee
+- loc:
+  - 258
+  - 564
+  name: left_hip
+  parent: root
+- loc:
+  - 233
+  - 681
+  name: left_knee
+  parent: left_hip
+- loc:
+  - 200
+  - 806
+  name: left_foot
+  parent: left_knee
+width: 358

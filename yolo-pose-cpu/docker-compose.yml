@@ -1,0 +1,10 @@
+services:
+  yolo-pose:
+    build: .
+    image: model-inference/yolo-pose-cpu:local
+    container_name: yolo-pose-cpu
+    restart: unless-stopped
+    mem_limit: 4g
+    ports:
+      # Bound to this machine only: the page has no sign-in.
+      - "127.0.0.1:${YOLO_PORT:-8087}:8800"

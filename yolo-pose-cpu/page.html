@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YOLO pose</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0 auto; max-width: 1100px; padding: 24px; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 12px 0; }
+  .images { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  figure { margin: 0; } img { width: 100%; border-radius: 6px; }
+  pre { overflow: auto; max-height: 400px; background: #8882; padding: 12px; }
+</style>
+</head>
+<body>
+<h1>YOLO26 pose (CPU)</h1>
+<div class="row">
+  <input type="file" id="file" accept=".svg,image/*">
+  <label>Confidence <input id="confidence" type="number" min="0.01" max="0.95" step="0.01" value="0.25"></label>
+  <label>Input size <select id="size"><option>640</option><option>960</option><option>1280</option></select></label>
+  <button id="run">Analyse</button>
+</div>
+<p id="status" role="status"></p>
+<div id="results" hidden>
+  <div class="images">
+    <figure><img id="input" alt="Input"><figcaption>Input as the model sees it</figcaption></figure>
+    <figure><img id="overlay" alt="Pose"><figcaption>Pose <a id="download" download="pose.png">download PNG</a></figcaption></figure>
+  </div>
+  <pre id="json"></pre>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  async function analyse() {
+    const file = $('file').files[0];
+    if (!file) return;
+    $('run').disabled = true;
+    $('results').hidden = true;
+    $('status').textContent = 'Working on the CPU...';
+    try {
+      const query = new URLSearchParams({ confidence: $('confidence').value, size: $('size').value });
+      const type = file.name.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : file.type;
+      const res = await fetch('/analyze?' + query, { method: 'POST', headers: { 'Content-Type': type }, body: file });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      const { input_png, overlay_png, ...rest } = data;
+      $('input').src = input_png;
+      $('overlay').src = $('download').href = overlay_png;
+      $('json').textContent = JSON.stringify(rest, null, 2);
+      $('results').hidden = false;
+      $('status').textContent = data.people.length
+        ? `Found ${data.people.length} in ${data.seconds} s, using the ${data.detected_on}.`
+        : `No person found (${data.seconds} s). Try a lower confidence or a larger input size.`;
+    } catch (err) {
+      $('status').textContent = err.message;
+    } finally {
+      $('run').disabled = false;
+    }
+  }
+  $('file').addEventListener('change', analyse);
+  $('run').addEventListener('click', analyse);
+</script>
+</body>
+</html>

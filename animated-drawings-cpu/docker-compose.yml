@@ -1,0 +1,16 @@
+services:
+  animated-drawings:
+    build: .
+    image: model-inference/animated-drawings-cpu:local
+    container_name: animated-drawings-cpu
+    ports:
+      # Upload page at http://127.0.0.1:8088. This machine only: there is no sign-in.
+      - "127.0.0.1:8088:8000"
+    cpus: "4"
+    mem_limit: 6g
+    environment:
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+    volumes:
+      - ./inputs:/data/inputs:ro
+      - ./results:/data/results
