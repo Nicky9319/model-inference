@@ -1,0 +1,10 @@
+services:
+  yolo-detect:
+    build: .
+    image: model-inference/yolo-detect-cpu:local
+    container_name: yolo-detect-cpu
+    restart: unless-stopped
+    mem_limit: 6g
+    ports:
+      # Bound to this machine only: the page has no sign-in.
+      - "127.0.0.1:${YOLO_DETECT_PORT:-8089}:8800"

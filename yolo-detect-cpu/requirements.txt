@@ -1,0 +1,4 @@
+ultralytics==8.4.257
+cairosvg==2.9.1
+pillow==13.0.0
+https://github.com/ultralytics/CLIP/archive/294e85f96fe82420faaf7bc07773efe869157ac2.tar.gz

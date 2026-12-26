@@ -10,13 +10,20 @@
   .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 12px 0; }
   .images { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
   figure { margin: 0; } img { width: 100%; border-radius: 6px; }
+  #drop { display: block; border: 2px dashed #8888; border-radius: 10px; padding: 32px; text-align: center; cursor: pointer; }
+  #drop:focus-within, body.dragging #drop { border-color: Highlight; background: #8882; }
+  #file { position: absolute; opacity: 0; width: 1px; height: 1px; }
   pre { overflow: auto; max-height: 400px; background: #8882; padding: 12px; }
 </style>
 </head>
 <body>
 <h1>YOLO26 pose (CPU)</h1>
-<div class="row">
+<label id="drop">
+  <strong>Drag and drop an image here</strong>, paste it with Ctrl+V, or click to choose a file.
+  <div id="name"></div>
   <input type="file" id="file" accept=".svg,image/*">
+</label>
+<div class="row">
   <label>Confidence <input id="confidence" type="number" min="0.01" max="0.95" step="0.01" value="0.25"></label>
   <label>Input size <select id="size"><option>640</option><option>960</option><option>1280</option></select></label>
   <button id="run">Analyse</button>
@@ -31,15 +38,27 @@
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
+  let current = null; // the image last dropped, pasted or chosen
+  const isSvg = (file) => file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
+  function use(file) {
+    if ($('run').disabled) { $('status').textContent = 'Still working on the last image. Try again when it finishes.'; return; }
+    if (!file || !(isSvg(file) || file.type.startsWith('image/'))) {
+      $('status').textContent = 'That is not an image file. To use a picture from a web page, copy the image and paste it here.';
+      return;
+    }
+    current = file;
+    $('name').textContent = file.name;
+    analyse();
+  }
   async function analyse() {
-    const file = $('file').files[0];
-    if (!file) return;
+    const file = current;
+    if (!file || $('run').disabled) return;
     $('run').disabled = true;
     $('results').hidden = true;
     $('status').textContent = 'Working on the CPU...';
     try {
       const query = new URLSearchParams({ confidence: $('confidence').value, size: $('size').value });
-      const type = file.name.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : file.type;
+      const type = isSvg(file) ? 'image/svg+xml' : file.type;
       const res = await fetch('/analyze?' + query, { method: 'POST', headers: { 'Content-Type': type }, body: file });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
@@ -57,7 +76,25 @@
       $('run').disabled = false;
     }
   }
-  $('file').addEventListener('change', analyse);
+  $('file').addEventListener('change', () => {
+    if ($('file').files[0]) use($('file').files[0]);
+    $('file').value = ''; // so the same file can be chosen again
+  });
+  // Accept a drop anywhere on the page, so a near miss does not open the file in the tab.
+  document.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    document.body.classList.remove('dragging');
+    use(e.dataTransfer.files[0]);
+  });
+  document.addEventListener('paste', (e) => {
+    const file = e.clipboardData.files[0];
+    const text = e.clipboardData.getData('text/plain').trim();
+    if (file) use(file);
+    else if (/^(<\?xml|<!DOCTYPE svg|<svg)/i.test(text)) use(new File([text], 'pasted.svg', { type: 'image/svg+xml' }));
+    else if (!e.target.matches('input')) $('status').textContent = 'The clipboard has no image in it.';
+  });
   $('run').addEventListener('click', analyse);
 </script>
 </body>
