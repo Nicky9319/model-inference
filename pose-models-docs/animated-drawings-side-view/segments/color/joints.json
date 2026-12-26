@@ -1,0 +1,193 @@
+{
+  "texture_size": {
+    "width": 144,
+    "height": 348
+  },
+  "bbox_format": "[left, top, right, bottom], texture pixels, right/bottom exclusive",
+  "joints": [
+    {
+      "loc": [
+        74,
+        167
+      ],
+      "name": "root",
+      "parent": null
+    },
+    {
+      "loc": [
+        74,
+        167
+      ],
+      "name": "hip",
+      "parent": "root"
+    },
+    {
+      "loc": [
+        74,
+        77
+      ],
+      "name": "torso",
+      "parent": "hip"
+    },
+    {
+      "loc": [
+        70,
+        40
+      ],
+      "name": "neck",
+      "parent": "torso"
+    },
+    {
+      "loc": [
+        43,
+        77
+      ],
+      "name": "right_shoulder",
+      "parent": "torso"
+    },
+    {
+      "loc": [
+        30,
+        118
+      ],
+      "name": "right_elbow",
+      "parent": "right_shoulder"
+    },
+    {
+      "loc": [
+        26,
+        159
+      ],
+      "name": "right_hand",
+      "parent": "right_elbow"
+    },
+    {
+      "loc": [
+        104,
+        77
+      ],
+      "name": "left_shoulder",
+      "parent": "torso"
+    },
+    {
+      "loc": [
+        114,
+        111
+      ],
+      "name": "left_elbow",
+      "parent": "left_shoulder"
+    },
+    {
+      "loc": [
+        118,
+        152
+      ],
+      "name": "left_hand",
+      "parent": "left_elbow"
+    },
+    {
+      "loc": [
+        50,
+        169
+      ],
+      "name": "right_hip",
+      "parent": "root"
+    },
+    {
+      "loc": [
+        36,
+        230
+      ],
+      "name": "right_knee",
+      "parent": "right_hip"
+    },
+    {
+      "loc": [
+        23,
+        315
+      ],
+      "name": "right_foot",
+      "parent": "right_knee"
+    },
+    {
+      "loc": [
+        97,
+        166
+      ],
+      "name": "left_hip",
+      "parent": "root"
+    },
+    {
+      "loc": [
+        108,
+        230
+      ],
+      "name": "left_knee",
+      "parent": "left_hip"
+    },
+    {
+      "loc": [
+        114,
+        315
+      ],
+      "name": "left_foot",
+      "parent": "left_knee"
+    }
+  ],
+  "parts": {
+    "head": {
+      "pixels": 5487,
+      "bbox": [
+        16,
+        3,
+        139,
+        59
+      ]
+    },
+    "torso": {
+      "pixels": 6890,
+      "bbox": [
+        37,
+        44,
+        131,
+        213
+      ]
+    },
+    "left_arm": {
+      "pixels": 3079,
+      "bbox": [
+        95,
+        63,
+        137,
+        182
+      ]
+    },
+    "left_leg": {
+      "pixels": 8565,
+      "bbox": [
+        79,
+        151,
+        142,
+        346
+      ]
+    },
+    "right_arm": {
+      "pixels": 3741,
+      "bbox": [
+        3,
+        63,
+        53,
+        191
+      ]
+    },
+    "right_leg": {
+      "pixels": 8374,
+      "bbox": [
+        3,
+        154,
+        67,
+        346
+      ]
+    }
+  }
+}
