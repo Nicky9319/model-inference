@@ -1,0 +1,25 @@
+services:
+  minicpm-v:
+    build: .
+    image: model-inference/minicpm-v-4.6-cpu:local
+    container_name: minicpm-v-4.6-cpu
+    restart: unless-stopped
+    ports:
+      - "${MINICPM_PORT:-8082}:8080"
+    environment:
+      # Official openbmb GGUF repo. The vision projector (mmproj) is fetched
+      # automatically with -hf.
+      LLAMA_ARG_HF_REPO: ${MINICPM_HF_REPO:-openbmb/MiniCPM-V-4.6-gguf:Q4_K_M}
+      # Instruct variant: thinking off. Use "on" for reasoning output.
+      LLAMA_ARG_REASONING: "off"
+      # Sampling from the MiniCPM-V CookBook llama.cpp deployment guide.
+      LLAMA_ARG_TEMP: "0.7"
+      LLAMA_ARG_TOP_P: "0.8"
+      LLAMA_ARG_TOP_K: "100"
+      LLAMA_ARG_REPEAT_PENALTY: "1.05"
+    volumes:
+      # Model weights are downloaded here on first start and reused afterwards.
+      - minicpm_models:/models
+
+volumes:
+  minicpm_models:

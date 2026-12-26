@@ -1,0 +1,25 @@
+services:
+  gemma4-e2b:
+    build: .
+    image: model-inference/gemma-4-e2b-cpu:local
+    container_name: gemma-4-e2b-cpu
+    restart: unless-stopped
+    ports:
+      - "${GEMMA_PORT:-8083}:8080"
+    environment:
+      # ggml-org GGUF repo. No Q4_K_M is published here: Q4_0 (~2.8 GB) is the
+      # smallest option; Q8_0 (~5 GB) is closer to the original quality.
+      # The vision projector is fetched automatically with -hf.
+      LLAMA_ARG_HF_REPO: ${GEMMA_HF_REPO:-ggml-org/gemma-4-E2B-it-GGUF:Q4_0}
+      # Thinking is opt-in for Gemma 4 (enable_thinking defaults to false).
+      LLAMA_ARG_REASONING: "off"
+      # Gemma 4 model-card sampling.
+      LLAMA_ARG_TEMP: "1.0"
+      LLAMA_ARG_TOP_P: "0.95"
+      LLAMA_ARG_TOP_K: "64"
+    volumes:
+      # Model weights are downloaded here on first start and reused afterwards.
+      - gemma4_models:/models
+
+volumes:
+  gemma4_models:

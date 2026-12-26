@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CPU model chat</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --ink:#1c1c1a; --dim:#6b6b66; --line:#dddcd6; --accent:#2f6f4f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --card:#202020; --ink:#ececea; --dim:#9a9a94; --line:#353532; --accent:#6fbf93; } }
+  * { box-sizing:border-box; }
+  body { margin:0; height:100vh; display:flex; flex-direction:column; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui,sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line); align-items:center; }
+  .model { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 10px; cursor:pointer; }
+  .model.on { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .model small { display:block; color:var(--dim); }
+  button, input[type=number] { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 12px; }
+  button { cursor:pointer; } button:disabled { opacity:.5; cursor:default; }
+  .spacer { flex:1; }
+  main { flex:1; overflow:auto; padding:16px; }
+  .wrap { max-width:820px; margin:0 auto; }
+  .msg { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin-bottom:10px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .msg.user { margin-left:18%; }
+  .msg img, #preview img { max-height:180px; max-width:100%; border-radius:6px; display:block; margin-bottom:6px; }
+  details { color:var(--dim); margin-bottom:6px; }
+  .metrics { font-size:12.5px; color:var(--dim); border-top:1px solid var(--line); margin-top:8px; padding-top:6px; white-space:normal; }
+  .err { color:#c0392b; }
+  footer { border-top:1px solid var(--line); padding:10px 14px; }
+  textarea { width:100%; font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 10px; resize:vertical; }
+  .row { display:flex; gap:10px; align-items:center; margin-top:8px; flex-wrap:wrap; }
+  #preview img { max-height:80px; }
+  #drop { position:fixed; inset:0; display:none; place-items:center; background:rgba(47,111,79,.85); color:#fff; font-size:24px; pointer-events:none; }
+</style>
+<header id="models"></header>
+<main><div class="wrap" id="log"><p style="color:var(--dim)">Pick a model, start it, and type. Drop, paste (Ctrl+V) or choose an image to ask about it. Figures appear under each reply.</p></div></main>
+<footer><div class="wrap">
+  <div id="preview"></div>
+  <textarea id="text" rows="3" placeholder="Message (Enter sends, Shift+Enter for a new line)"></textarea>
+  <div class="row">
+    <button id="pick">Choose image</button><input type="file" id="file" accept="image/*" hidden>
+    <button id="unpick" hidden>Remove image</button>
+    <label><input type="checkbox" id="think"> Reasoning</label>
+    <label>Max tokens <input type="number" id="max" value="1024" min="16" max="4096" style="width:90px"></label>
+    <span class="spacer"></span>
+    <button id="clear">New chat</button>
+    <button id="send">Send</button>
+  </div>
+</div></footer>
+<div id="drop">Drop the image</div>
+<script>
+const $ = id => document.getElementById(id);
+let models = {}, current = "qwen", history = [], image = null, busy = false, abort = null;
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const post = (url, body, signal) => fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body), signal});
+
+async function refresh() {
+  try { models = await (await fetch("/status")).json(); } catch { return; }
+  const bar = $("models"); bar.replaceChildren();
+  for (const [key, m] of Object.entries(models)) {
+    const card = el("div", "model" + (key === current ? " on" : ""), m.name);
+    card.append(el("small", "", m.state + (m.memory_mb ? ` · ${m.memory_mb} MB` : "") + (m.think ? "" : " · no reasoning")));
+    card.onclick = () => { if (busy) return; if (key !== current) reset(); current = key; refresh(); };
+    bar.append(card);
+  }
+  const m = models[current];
+  const toggle = el("button", "", m.state === "stopped" ? "Start" : "Stop");
+  toggle.disabled = busy;
+  toggle.onclick = async () => {
+    toggle.disabled = true;
+    const r = await (await post(m.state === "stopped" ? "/start" : "/stop", {model: current})).json();
+    if (r.error) alert(r.error);
+    refresh();
+  };
+  bar.append(el("span", "spacer"), toggle);
+  $("think").disabled = !m.think; if (!m.think) $("think").checked = false;
+  $("send").disabled = !busy && m.state !== "ready";
+}
+
+function reset() { history = []; $("log").replaceChildren(); setImage(null); }
+
+function setImage(url) {
+  image = url; $("preview").replaceChildren(); $("unpick").hidden = !url;
+  if (url) { const i = el("img"); i.src = url; $("preview").append(i); }
+}
+
+// Redraw as PNG so SVG, WebP and very large pictures all work.
+function loadImage(file) {
+  if (!file || !file.type.startsWith("image/")) return;
+  const img = new Image(), src = URL.createObjectURL(file);
+  img.onload = () => {
+    const w = img.naturalWidth || 1024, h = img.naturalHeight || 1024, s = Math.min(1, 1024 / Math.max(w, h));
+    const c = document.createElement("canvas"); c.width = Math.round(w * s); c.height = Math.round(h * s);
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    setImage(c.toDataURL("image/png")); URL.revokeObjectURL(src);
+  };
+  img.src = src;
+}
+
+const fmt = (v, d = 1) => v == null ? "?" : v.toFixed(d);
+
+async function send() {
+  if (busy) { abort.abort(); return; }
+  const text = $("text").value.trim();
+  if ((!text && !image) || $("send").disabled) return;
+  const content = image ? [{type:"image_url", image_url:{url:image}}, {type:"text", text: text || "Describe this image."}] : text;
+  const mine = el("div", "msg user");
+  if (image) { const i = el("img"); i.src = image; mine.append(i); }
+  mine.append(text);
+  const reply = el("div", "msg"), thought = el("details"), thoughtText = el("div"), answer = el("div", "", "…");
+  thought.append(el("summary", "", "Reasoning"), thoughtText); thought.hidden = true;
+  reply.append(thought, answer); $("log").append(mine, reply);
+  const user = {role:"user", content};
+  $("text").value = ""; setImage(null);
+  busy = true; abort = new AbortController(); $("send").textContent = "Stop reply";
+  let out = "", reasoning = "";
+  try {
+    const res = await post("/chat", {model: current, messages: [...history, user], think: $("think").checked, max_tokens: +$("max").value}, abort.signal);
+    if (!res.ok) throw new Error((await res.json()).error);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buffer += value;
+      const events = buffer.split("\n\n"); buffer = events.pop();
+      for (const ev of events) {
+        const data = JSON.parse(ev.slice(6));
+        if (data.error) throw new Error(data.error.message || data.error);
+        if (data.metrics) {
+          const x = data.metrics;
+          reply.append(el("div", "metrics",
+            `${x.prompt_tokens ?? "?"} input tokens · ${x.output_tokens ?? "?"} output tokens · ${fmt(x.tokens_per_second)} tokens/s · ` +
+            `first token ${fmt(x.first_token_s)} s · total ${fmt(x.total_s)} s · ${fmt(x.cores_used)} CPU cores on average ` +
+            `(${fmt(x.cpu_seconds)} CPU-seconds) · peak memory ${fmt(x.peak_memory_mb, 0)} MB`));
+          document.querySelector("main").scrollTop = 1e9;
+          continue;
+        }
+        const d = data.choices?.[0]?.delta || {};
+        if (d.reasoning_content) { reasoning += d.reasoning_content; thought.hidden = false; thought.open = !out; thoughtText.textContent = reasoning; }
+        if (d.content) { out += d.content; thought.open = false; answer.textContent = out; }
+        document.querySelector("main").scrollTop = 1e9;
+      }
+    }
+    if (!out) answer.textContent = "(no answer: the token limit may have been used up by reasoning)";
+    history.push(user, {role:"assistant", content: out});
+  } catch (e) {
+    if (e.name === "AbortError") answer.textContent = out + " (stopped)";
+    else { answer.textContent = e.message; answer.className = "err"; }
+  }
+  busy = false; $("send").textContent = "Send"; refresh();
+}
+
+$("send").onclick = send;
+$("clear").onclick = () => { if (!busy) reset(); };
+$("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) send(); } };
+$("pick").onclick = () => $("file").click();
+$("file").onchange = e => { loadImage(e.target.files[0]); e.target.value = ""; };
+$("unpick").onclick = () => setImage(null);
+addEventListener("paste", e => { const f = [...e.clipboardData.files].find(f => f.type.startsWith("image/")); if (f) { e.preventDefault(); loadImage(f); } });
+let depth = 0;
+addEventListener("dragenter", e => { e.preventDefault(); depth++; $("drop").style.display = "grid"; });
+addEventListener("dragleave", () => { if (--depth <= 0) $("drop").style.display = "none"; });
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => { e.preventDefault(); depth = 0; $("drop").style.display = "none"; loadImage(e.dataTransfer.files[0]); });
+refresh(); setInterval(refresh, 4000);
+</script>
+</html>

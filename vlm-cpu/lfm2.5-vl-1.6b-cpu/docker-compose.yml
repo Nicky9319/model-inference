@@ -1,0 +1,22 @@
+services:
+  lfm25-vl:
+    build: .
+    image: model-inference/lfm2.5-vl-1.6b-cpu:local
+    container_name: lfm2.5-vl-1.6b-cpu
+    restart: unless-stopped
+    ports:
+      - "${LFM_PORT:-8084}:8080"
+    environment:
+      # Official Liquid AI GGUF repo. The projector is fetched automatically
+      # with -hf.
+      LLAMA_ARG_HF_REPO: ${LFM_HF_REPO:-LiquidAI/LFM2.5-VL-1.6B-GGUF:Q4_K_M}
+      # Sampling from the LFM2.5-VL-1.6B model card (low temperature, min-p).
+      LLAMA_ARG_TEMP: "0.1"
+      LLAMA_ARG_MIN_P: "0.15"
+      LLAMA_ARG_REPEAT_PENALTY: "1.05"
+    volumes:
+      # Model weights are downloaded here on first start and reused afterwards.
+      - lfm25_models:/models
+
+volumes:
+  lfm25_models:

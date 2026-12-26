@@ -1,0 +1,27 @@
+services:
+  qwen35-08b:
+    build: .
+    image: model-inference/qwen3.5-0.8b-cpu:local
+    container_name: qwen35-0.8b-cpu
+    restart: unless-stopped
+    ports:
+      - "${QWEN_PORT:-8081}:8080"
+    environment:
+      # Hugging Face repo and quant. The matching mmproj (vision projector) is
+      # downloaded automatically by llama.cpp when -hf is used.
+      LLAMA_ARG_HF_REPO: ${QWEN_HF_REPO:-unsloth/Qwen3.5-0.8B-GGUF:Q4_K_M}
+      # Thinking is opt-in for Qwen3.5. Force it off explicitly: the GGUF chat
+      # template turns it on by default, which spends the whole token budget on
+      # reasoning. Set to "on" to enable thinking.
+      LLAMA_ARG_REASONING: "off"
+      # Qwen's recommended non-thinking VL sampling.
+      LLAMA_ARG_TEMP: "0.7"
+      LLAMA_ARG_TOP_P: "0.8"
+      LLAMA_ARG_TOP_K: "20"
+      LLAMA_ARG_PRESENCE_PENALTY: "1.5"
+    volumes:
+      # Model weights are downloaded here on first start and reused afterwards.
+      - qwen35_models:/models
+
+volumes:
+  qwen35_models:
