@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AniDiffusion: pose a character</title>
+<style>
+  :root { --bg:#f6f6f4; --fg:#1b1b1b; --muted:#6b6b6b; --line:#d8d8d4; --accent:#2f6fed; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161616; --fg:#eee; --muted:#999; --line:#333; } }
+  body { margin:0; padding:20px; background:var(--bg); color:var(--fg); font:14px system-ui, sans-serif; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  p { margin:0 0 12px; color:var(--muted); }
+  .bar { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin-bottom:12px; }
+  select, button { font:inherit; padding:6px 12px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); }
+  button { cursor:pointer; }
+  button.main { background:var(--accent); border-color:var(--accent); color:white; }
+  button:disabled { opacity:.5; cursor:default; }
+  .panes { display:flex; flex-wrap:wrap; gap:16px; }
+  .pane { flex:1 1 420px; max-width:max(420px, min(640px, calc(100vh - 450px))); }
+  canvas, #result { width:100%; aspect-ratio:1; border:1px solid var(--line); border-radius:8px; background:white; display:block; box-sizing:border-box; }
+  canvas { touch-action:none; cursor:grab; }
+  #result { object-fit:contain; }
+  #history { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  #history img { width:96px; height:96px; background:white; border:1px solid var(--line); border-radius:6px; cursor:pointer; }
+  #status { color:var(--muted); }
+  details { margin-top:16px; max-width:1296px; }
+  summary { cursor:pointer; font-weight:600; margin-bottom:6px; }
+  pre { margin:0; height:200px; overflow:auto; padding:10px; border:1px solid var(--line); border-radius:8px; font:12px ui-monospace, monospace; white-space:pre-wrap; }
+  #characters { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:12px; }
+  .card { padding:6px; text-align:center; }
+  .card img { width:52px; height:52px; display:block; background:white; border-radius:4px; }
+  .card.on { border:2px solid var(--accent); padding:5px; }
+  button.on { border-color:var(--accent); color:var(--accent); }
+  .label { color:var(--muted); font-size:12px; margin:0 0 4px; }
+  #sent { width:160px; border-radius:8px; border:1px solid var(--line); display:block; }
+</style>
+</head>
+<body>
+<h1>Pose a character</h1>
+<div id="characters"></div>
+<div class="bar">
+  <label>Start from <select id="preset"></select></label>
+  <button id="reset">Reset pose</button>
+  <button id="undo" disabled>Undo (Ctrl+Z)</button>
+  <label><input type="checkbox" id="ghost" checked> Show the real frame faintly</label>
+  <button id="go" class="main" disabled>Generate (Enter)</button>
+  <span id="status">Loading poses…</span>
+</div>
+<p>Drag a dot to rotate that bone about the joint above it; everything further out comes with it. Bone lengths are locked.
+  Drag the nose to turn the head. Drag the neck (square) to move the whole character.
+  On Luffy, green is their left side and pink is their right. "train" poses were learned from; "unseen" ones were not.</p>
+<div class="panes">
+  <div class="pane"><p class="label">Skeleton</p><canvas id="canvas" width="640" height="640"></canvas></div>
+  <div class="pane"><p class="label">Result</p><img id="result" alt=""></div>
+</div>
+<div id="history"></div>
+<div id="sent-box" hidden><p class="label">The skeleton the model received</p><img id="sent" alt=""></div>
+<details open><summary>Activity log</summary><pre id="events">Connecting…</pre></details>
+<details open><summary>Container logs (Modal)</summary><pre id="container">Waiting for output…</pre></details>
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $('canvas'), ctx = canvas.getContext('2d');
+let all, character, data, joints, frame, parent, images, dragging = null, busy = false;
+let hover = null, undo = [], kids = {};
+function colour(name) {
+  if (data.colours) return data.colours[name];                       // our characters: green left, pink right
+  if (['13', '12', '2'].includes(name)) return '#8b3fc4';            // tail
+  if (['3', '4', '5'].includes(name)) return '#2f9e44';              // one front leg
+  if (['6', '7'].includes(name)) return '#94d82d';                   // other front leg
+  if (['8', '9'].includes(name)) return '#e8590c';                   // one hind leg
+  if (['10', '11'].includes(name)) return '#f59f00';                 // other hind leg
+  return '#2f6fed';                                                  // head and body
+}
+
+function descendants(name) {
+  return (kids[name] || []).flatMap(child => [child, ...descendants(child)]);
+}
+
+// The rig hangs from the joint with the most bones (the neck), not from the nose tip the dataset starts at,
+// so that the head can be rotated like any other limb.
+function buildRig() {
+  const next = {};
+  for (const [from, children] of Object.entries(data.connection)) {
+    for (const to of children) { (next[from] ||= []).push(to); (next[to] ||= []).push(from); }
+  }
+  const root = Object.keys(next).reduce((a, b) => next[b].length > next[a].length ? b : a);
+  parent = {}; kids = {};
+  const queue = [root];
+  for (const name of queue) {
+    for (const other of next[name]) {
+      if (other === parent[name]) continue;
+      parent[other] = name; (kids[name] ||= []).push(other); queue.push(other);
+    }
+  }
+}
+
+// The dots that move together with this one.
+function carried(name) { return parent[name] ? [name, ...descendants(name)] : Object.keys(joints); }
+
+function render() {
+  const S = canvas.width;
+  ctx.clearRect(0, 0, S, S);
+  if ($('ghost').checked && images[frame]?.complete) {
+    ctx.globalAlpha = 0.25; ctx.drawImage(images[frame], 0, 0, S, S); ctx.globalAlpha = 1;
+  }
+  ctx.lineCap = 'round'; ctx.lineWidth = 6 * S / 640;
+  for (const [from, children] of Object.entries(data.connection)) {
+    for (const to of children) {
+      ctx.strokeStyle = colour(to);
+      ctx.beginPath(); ctx.moveTo(...joints[from]); ctx.lineTo(...joints[to]); ctx.stroke();
+    }
+  }
+  const active = dragging || hover, moving = active ? carried(active) : [];
+  for (const [name, [x, y]] of Object.entries(joints)) {
+    const size = (name === active ? 12 : 8) * S / 640;
+    ctx.fillStyle = colour(name);
+    ctx.beginPath();
+    if (parent[name]) ctx.arc(x, y, size, 0, 7); else ctx.rect(x - size, y - size, 2 * size, 2 * size);
+    ctx.fill();
+    if (moving.includes(name)) { ctx.lineWidth = 2; ctx.strokeStyle = '#111'; ctx.stroke(); }
+  }
+}
+
+function remember() {
+  undo.push(structuredClone(joints));
+  if (undo.length > 50) undo.shift();
+  $('undo').disabled = false;
+}
+
+function stepBack() {
+  if (!undo.length) return;
+  joints = undo.pop();
+  $('undo').disabled = !undo.length;
+  render();
+}
+
+function load(index) {
+  frame = +index;
+  joints = structuredClone(data.frames[frame].joints);
+  render();
+}
+
+function point(event) {
+  const box = canvas.getBoundingClientRect();
+  return [(event.clientX - box.left) * canvas.width / box.width, (event.clientY - box.top) * canvas.height / box.height];
+}
+
+function nearest([x, y]) {
+  const [name, distance] = Object.entries(joints)
+    .map(([n, [jx, jy]]) => [n, Math.hypot(jx - x, jy - y)]).sort((a, b) => a[1] - b[1])[0];
+  return distance <= 24 * canvas.width / 640 ? name : null;
+}
+
+canvas.onpointerdown = event => {
+  if (!data) return;
+  const name = nearest(point(event));
+  if (!name) return;
+  remember();
+  dragging = name;
+  canvas.setPointerCapture(event.pointerId);
+  render();
+};
+
+canvas.onpointermove = event => {
+  if (!data) return;
+  if (!dragging) {
+    hover = nearest(point(event));
+    canvas.style.cursor = hover ? 'grab' : 'default';
+    return render();
+  }
+  const [x, y] = point(event);
+  const [ox, oy] = joints[dragging];
+  if (!parent[dragging]) {                              // the root: move everything
+    for (const n in joints) joints[n] = [joints[n][0] + x - ox, joints[n][1] + y - oy];
+  } else {                                              // rotate this bone about its parent
+    const [px, py] = joints[parent[dragging]];
+    const turn = Math.atan2(y - py, x - px) - Math.atan2(oy - py, ox - px);
+    const cos = Math.cos(turn), sin = Math.sin(turn);
+    for (const n of carried(dragging)) {
+      const dx = joints[n][0] - px, dy = joints[n][1] - py;
+      joints[n] = [px + dx * cos - dy * sin, py + dx * sin + dy * cos];
+    }
+  }
+  render();
+};
+
+canvas.onpointerup = canvas.onpointercancel = () => { dragging = null; render(); };
+canvas.onpointerleave = () => { hover = null; if (data) render(); };
+
+async function generate() {
+  if (busy || !data) return;
+  busy = true; $('go').disabled = true;
+  const started = Date.now();
+  const timer = setInterval(() => {
+    const s = Math.round((Date.now() - started) / 1000);
+    $('status').textContent = `Drawing… ${s} s` + (s > 12 ? ' (starting the GPU takes about a minute)' : '');
+  }, 500);
+  try {
+    const response = await fetch('/draw', {method: 'POST', headers: {'X-UI': '1'}, body: JSON.stringify({character, joints})});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    const source = 'data:image/png;base64,' + result.image;
+    $('result').src = source;
+    $('sent').src = 'data:image/png;base64,' + result.skeleton;
+    $('sent-box').hidden = false;
+    const thumb = new Image();
+    thumb.src = source;
+    thumb.onclick = () => $('result').src = source;
+    $('history').prepend(thumb);
+    $('status').textContent = `Done in ${Math.round((Date.now() - started) / 1000)} s on ${result.hardware}`;
+  } catch (error) {
+    $('status').textContent = 'Failed: ' + error.message;
+  }
+  clearInterval(timer);
+  busy = false; $('go').disabled = false;
+}
+
+function choose(name) {
+  character = name; data = all[name]; parent = {}; undo = []; images = []; hover = null;
+  canvas.width = canvas.height = data.size || 640;   // joints are in the pixels of the source frames
+  buildRig();
+  $('preset').replaceChildren(...data.frames.map((f, i) => new Option(f.name.replace(/\.png$/, '').replaceAll('_', ' '), i)));
+  data.frames.forEach((f, i) => {
+    images[i] = new Image();
+    images[i].onload = () => { if (i === frame) render(); };
+    images[i].src = 'data:image/png;base64,' + f.image;
+  });
+  for (const card of $('characters').children) card.classList.toggle('on', card.dataset.name === name);
+  $('result').removeAttribute('src');
+  $('undo').disabled = true;
+  load(0);
+}
+
+$('preset').onchange = event => { remember(); load(event.target.value); };
+$('reset').onclick = () => { remember(); load(frame); };
+$('ghost').onchange = render;
+$('go').onclick = generate;
+$('undo').onclick = stepBack;
+addEventListener('keydown', event => {
+  if (event.key === 'Enter' && event.target.tagName !== 'BUTTON') generate();
+  if (event.key === 'z' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); stepBack(); }
+});
+
+// Keep following the newest line unless the reader has scrolled up.
+function show(box, lines) {
+  const text = lines.join('\n') || 'Waiting for output…';
+  if (box.textContent === text) return;
+  const following = box.scrollHeight - box.scrollTop - box.clientHeight < 30, at = box.scrollTop;
+  box.textContent = text;
+  box.scrollTop = following ? box.scrollHeight : at;
+}
+
+async function pollLogs() {
+  try {
+    const logs = await (await fetch('/logs', {headers: {'X-UI': '1'}})).json();
+    show($('events'), logs.events);
+    show($('container'), logs.container);
+  } catch (error) {
+    $('status').textContent = 'The page server is not running';
+  }
+  setTimeout(pollLogs, 1500);
+}
+pollLogs();
+
+fetch('/characters', {headers: {'X-UI': '1'}}).then(r => r.json()).then(loaded => {
+  all = loaded;
+  for (const [name, entry] of Object.entries(all)) {
+    const card = document.createElement('button'), picture = new Image();
+    card.className = 'card'; card.dataset.name = name;
+    picture.src = 'data:image/png;base64,' + entry.frames[0].image;
+    picture.alt = '';
+    card.append(picture, name);
+    card.onclick = () => { if (!busy) choose(name); };
+    $('characters').append(card);
+  }
+  if (!Object.keys(all).length) return $('status').textContent = 'No fine-tuned character found';
+  choose(all[location.hash.slice(1)] ? location.hash.slice(1) : Object.keys(all)[0]);   // e.g. /#luffy_side
+  $('go').disabled = false;
+  $('status').textContent = 'Ready';
+});
+</script>
+</body>
+</html>
