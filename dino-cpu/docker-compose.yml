@@ -1,0 +1,13 @@
+services:
+  dino:
+    build: .
+    image: dino-cpu
+    ports:
+      - "127.0.0.1:8088:8800"
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}   # only for the gated DINOv3 models
+      MODEL: ${MODEL:-}         # model preselected in the page; empty: the 86M one
+    volumes:
+      - models:/models
+volumes:
+  models:

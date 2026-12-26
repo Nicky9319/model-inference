@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DINO on CPU</title>
+<style>
+  body { font: 15px system-ui, sans-serif; max-width: 1100px; margin: 24px auto; padding: 0 16px; color: #1c2330; }
+  h1 { margin-bottom: 8px; }
+  nav { display: flex; gap: 4px; border-bottom: 2px solid #d8dde8; margin-bottom: 16px; }
+  nav button { background: none; color: #56607a; border-radius: 8px 8px 0 0; }
+  nav button.on { background: #2563eb; color: white; }
+  .drops { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .drop { border: 2px dashed #9aa5b8; border-radius: 10px; min-height: 180px; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; cursor: pointer; padding: 8px; text-align: center; }
+  .drop.selected { border: 2px solid #2563eb; box-shadow: 0 0 0 3px #2563eb33; }
+  .drop.over { border-color: #2563eb; background: #eff6ff; }
+  .drop img { max-width: 100%; max-height: 260px; }
+  .drop button { padding: 4px 14px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin: 14px 0; }
+  button { font: inherit; padding: 8px 22px; border: 0; border-radius: 8px; background: #2563eb; color: white; cursor: pointer; }
+  button:disabled { background: #9aa5b8; color: white; cursor: default; }
+  #picks label { margin-right: 14px; white-space: nowrap; }
+  .locked { color: #9aa5b8; }
+  canvas, .card img { width: 100%; }
+  table { border-collapse: collapse; margin: 12px 0; width: 100%; }
+  th, td { border: 1px solid #d8dde8; padding: 5px 8px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .card { border: 1px solid #d8dde8; border-radius: 10px; padding: 12px; margin: 12px 0; min-width: 0; }
+  .card h3 { margin: 0 0 4px; font-size: 16px; }
+  .card p { margin: 4px 0 8px; color: #56607a; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+  .pair { display: flex; gap: 6px; } .pair img { min-width: 0; flex: 1; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; }
+  .parts span { margin-right: 10px; white-space: nowrap; }
+  .inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .inputs img { width: 100%; box-sizing: border-box; border: 1px solid #9aa5b8; }
+  [hidden] { display: none !important; }
+</style>
+<h1>DINO on CPU</h1>
+<nav>
+  <button data-tab="match" class="on">Feature matching</button>
+  <button data-tab="segment">Segmentation</button>
+  <button data-tab="hybrid">Hybrid</button>
+</nav>
+<div class="drops">
+  <div class="drop" id="dropA" tabindex="0"><span>Image A: drop or paste here</span><button type="button">Upload</button><input type="file" accept="image/*,.svg" hidden></div>
+  <div class="drop" id="dropB" tabindex="0"><span>Image B: drop or paste here</span><button type="button">Upload</button><input type="file" accept="image/*,.svg" hidden></div>
+</div>
+<p>Click a box to select it, then press Ctrl+V to paste. You can also drag an image onto either box.</p>
+
+<div class="controls">
+  <label>Model <select id="model"></select></label>
+  <label><input type="checkbox" id="compare"> Compare models</label>
+  <label><input type="checkbox" id="crop" checked> Crop to drawing</label>
+  <span>Detail <select id="size"><option value="224">fast (224)</option><option value="448" selected>normal (448)</option><option value="672">fine (672)</option></select></span>
+</div>
+<div class="controls" id="picks" hidden></div>
+
+<div class="controls" data-only="match hybrid">
+  <label><input type="checkbox" id="lines"> Lines only</label>
+  <label><input type="checkbox" id="all"> All matches</label>
+  <span>Lines shown <input type="range" id="count" min="5" max="2500" value="40"> <b id="countOut">40</b></span>
+  <span>Minimum score <input type="range" id="score" min="0" max="0.95" step="0.05" value="0"> <b id="scoreOut">0</b></span>
+</div>
+<div class="controls" data-only="segment hybrid" hidden>
+  <span>Regions <input type="range" id="parts" min="2" max="48" value="6"> <b id="partsOut">6</b></span>
+  <label data-only="segment" hidden><input type="checkbox" id="paint"> Colour lines only</label>
+  <span data-only="segment" hidden>Regions are groups of similar patches; they have no names.</span>
+  <label data-only="hybrid" hidden><input type="checkbox" id="tint" checked> Show region colours</label>
+  <label data-only="hybrid" hidden><input type="checkbox" id="removed"> Show removed matches (red)</label>
+</div>
+
+<div class="controls"><button id="go" disabled>Run</button> <span id="status">Add an image to start.</span></div>
+<section data-only="match"><div id="matchInputs"></div><div id="matchTable"></div><div id="matchCards"></div></section>
+<section data-only="segment" hidden><div id="segmentInputs"></div><div id="segmentTable"></div><div id="segmentCards" class="grid"></div></section>
+<section data-only="hybrid" hidden><div id="hybridInputs"></div><div id="hybridTable"></div><div id="hybridCards"></div></section>
+
+<script>
+const $ = id => document.getElementById(id);
+const files = [null, null];
+let tab = "match", models = [], busy = false;
+const views = { match: [], hybrid: [] };
+const W = 500, GAP = 20;
+
+const el = (tag, text, cls) => {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+};
+const load = src => new Promise(done => { const i = new Image(); i.onload = () => done(i); i.src = src; });
+
+function ready() {
+  const enough = tab !== "segment" ? files[0] && files[1] : files[0] || files[1];
+  $("go").disabled = busy || !enough || !chosen().length;
+}
+const chosen = () => $("compare").checked
+  ? models.filter(m => $("pick-" + m.key).checked)
+  : models.filter(m => m.key === $("model").value);
+
+fetch("/models").then(r => r.json()).then(data => {
+  models = data.models;
+  for (const m of models) {
+    const note = !m.available ? " (needs Hugging Face token)" : m.cached ? "" : " (downloads on first run)";
+    const option = new Option(m.label + note, m.key);
+    option.disabled = !m.available;
+    $("model").add(option);
+    const label = el("label", undefined, m.available ? "" : "locked"), box = el("input");
+    box.type = "checkbox"; box.id = "pick-" + m.key; box.disabled = !m.available;
+    box.checked = m.available && m.key.startsWith("v2-");
+    box.onchange = ready;
+    label.append(box, " " + m.label + note);
+    $("picks").append(label);
+  }
+  $("model").value = data.default;
+  ready();
+});
+
+$("compare").onchange = () => { $("picks").hidden = !$("compare").checked; $("model").disabled = $("compare").checked; ready(); };
+$("model").onchange = ready;
+
+for (const button of document.querySelectorAll("nav button")) button.onclick = () => {
+  tab = button.dataset.tab;
+  for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b === button);
+  for (const node of document.querySelectorAll("[data-only]")) node.hidden = !node.dataset.only.split(" ").includes(tab);
+  ready();
+};
+
+const boxes = [$("dropA"), $("dropB")];
+let selected = 0; // the box a paste goes into
+function select(slot) {
+  selected = slot;
+  boxes.forEach((box, i) => box.classList.toggle("selected", i === slot));
+}
+const isImage = file => file.type.startsWith("image/") || file.name.toLowerCase().endsWith(".svg");
+
+function take(slot, file) {
+  if (!file || !isImage(file)) {
+    $("status").textContent = "That is not an image. To use a picture from a web page, copy the image and paste it.";
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    files[slot] = reader.result.split(",")[1];
+    const img = new Image();
+    img.src = reader.result;
+    boxes[slot].querySelector("img, span").replaceWith(img);
+    // Move on to the other box while it is still empty, so two pastes fill both.
+    select(files[1 - slot] ? slot : 1 - slot);
+    $("status").textContent = `Image ${"AB"[slot]} added.`;
+    ready();
+  };
+  reader.readAsDataURL(file);
+}
+
+boxes.forEach((box, slot) => {
+  const input = box.querySelector("input");
+  box.onclick = box.onfocus = () => select(slot);
+  box.querySelector("button").onclick = () => input.click();
+  input.onclick = e => e.stopPropagation();
+  input.onchange = () => { if (input.files[0]) take(slot, input.files[0]); input.value = ""; };
+  box.ondragover = () => box.classList.add("over");
+  box.ondragleave = e => { if (!box.contains(e.relatedTarget)) box.classList.remove("over"); };
+  box.ondrop = e => { e.stopPropagation(); e.preventDefault(); box.classList.remove("over"); take(slot, e.dataTransfer.files[0]); };
+});
+select(0);
+
+// A drop that misses both boxes goes to the selected one instead of opening in the tab.
+document.ondragover = e => e.preventDefault();
+document.ondrop = e => { e.preventDefault(); take(selected, e.dataTransfer.files[0]); };
+document.onpaste = e => {
+  const file = e.clipboardData.files[0];
+  const text = e.clipboardData.getData("text/plain").trim();
+  if (file) take(selected, file);
+  else if (/^(<\?xml|<!DOCTYPE svg|<svg)/i.test(text)) take(selected, new File([text], "pasted.svg", { type: "image/svg+xml" }));
+  else $("status").textContent = "The clipboard has no image in it.";
+};
+
+const EXTRA = { match: ["Mutual matches", "Image similarity"], segment: [], hybrid: ["Matches", "Same region (kept)", "Removed"] };
+const COLUMNS = ["Model", "Parameters", "Model time (s)", "Total time (s)", "CPU time (s)", "Cores busy", "Peak memory (MB)", "Load time (s)"];
+
+function addRow(job, label, data) {
+  let table = $(job + "Table").firstChild;
+  if (!table) {
+    table = el("table");
+    const head = table.insertRow();
+    for (const name of COLUMNS.concat(EXTRA[job])) head.append(el("th", name));
+    $(job + "Table").append(table);
+  }
+  const s = data.stats;
+  const cells = [label, s.parameters_millions + "M", s.inference_seconds, s.total_seconds, s.cpu_seconds,
+    `${s.cores_busy} of ${s.threads} threads`, s.peak_memory_mb, s.load_seconds + (s.loaded_now ? "" : " (already loaded)")];
+  if (job === "match") cells.push(data.mutual_matches, data.image_similarity);
+  if (job === "hybrid") {
+    const kept = data.matches.filter(m => m.same).length;
+    cells.push(data.matches.length, kept, data.matches.length - kept);
+  }
+  const row = table.insertRow();
+  for (const value of cells) row.insertCell().textContent = value;
+}
+
+$("go").onclick = async () => {
+  const job = tab, picked = chosen();
+  const body = JSON.stringify({ a: files[0], b: files[1] });
+  const query = new URLSearchParams({ size: $("size").value, crop: $("crop").checked ? 1 : 0 });
+  if (job !== "segment") {
+    query.set("lines", $("lines").checked ? 1 : 0);
+    query.set("all", $("all").checked ? 1 : 0);
+  } else {
+    query.set("lines", $("paint").checked ? 1 : 0);
+  }
+  if (job !== "match") query.set("parts", $("parts").value);
+  busy = true; ready();
+  $(job + "Inputs").replaceChildren();
+  $(job + "Table").replaceChildren();
+  $(job + "Cards").replaceChildren();
+  if (job !== "segment") views[job] = [];
+  for (const [index, model] of picked.entries()) {
+    $("status").textContent = `Running ${model.label} (${index + 1} of ${picked.length})` + (model.cached ? "..." : ", downloading it first...");
+    const card = el("div", undefined, "card");
+    card.append(el("h3", model.label));
+    $(job + "Cards").append(card);
+    try {
+      query.set("model", model.key);
+      const response = await fetch(`/${job}?${query}`, { method: "POST", body });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      model.cached = true;
+      addRow(job, model.label, data);
+      if (!$(job + "Inputs").firstChild) showInputs(job, data.inputs || data.images);
+      if (job === "segment") showRegions(card, data); else await showMatches(card, data, job);
+    } catch (error) {
+      card.append(el("p", "Failed: " + error.message));
+    }
+  }
+  $("status").textContent = "Done. " + (picked.length > 1 ? "Models ran one after another on the same input." : "");
+  busy = false; ready();
+};
+
+// The prepared pictures are the same for every model, so they are shown once per run.
+function showInputs(job, sources) {
+  const pair = el("div", undefined, "inputs");
+  sources.forEach(src => { const img = el("img"); img.src = src; img.onload = () => img.title = img.naturalWidth + " x " + img.naturalHeight; pair.append(img); });
+  const size = $("size").value;
+  $(job + "Inputs").replaceChildren(el("h3", `Final images given to the model (${size} x ${size})`), pair);
+}
+
+function showRegions(card, data) {
+  const pair = el("div", undefined, "pair");
+  for (const src of data.images) { const img = el("img"); img.src = src; pair.append(img); }
+  const parts = el("p", undefined, "parts");
+  for (const part of data.parts) {
+    const item = el("span"), swatch = el("i", undefined, "swatch");
+    swatch.style.background = part.colour;
+    item.append(swatch, Math.round(part.share * 100) + "%");
+    parts.append(item);
+  }
+  card.append(pair, parts);
+}
+
+async function showMatches(card, data, job) {
+  const view = { data, pictures: await Promise.all(data.images.map(load)), canvas: el("canvas"), shown: [] };
+  if (data.regions) view.tinted = await Promise.all(data.regions.map(load));
+  card.append(view.canvas);
+  views[job].push(view);
+  draw(view);
+  view.canvas.onmousemove = e => {
+    const scale = view.canvas.width / view.canvas.clientWidth;
+    const x = e.offsetX * scale, y = e.offsetY * scale;
+    let best = null, distance = 15;
+    for (const m of view.shown) {
+      for (const [px, py] of [[m.a[0] * W, m.a[1] * W], [W + GAP + m.b[0] * W, m.b[1] * W]]) {
+        const d = Math.hypot(px - x, py - y);
+        if (d < distance) { best = m; distance = d; }
+      }
+    }
+    draw(view, best);
+  };
+}
+
+// Strongest matches first, skipping ones that start next to a line already kept.
+function pick(data, matches) {
+  const min = +$("score").value, limit = +$("count").value, kept = [];
+  for (const spacing of [2.5, 1.5, 0]) {
+    for (const m of matches) {
+      if (kept.length >= limit) return kept;
+      if (m.score < min || kept.includes(m)) continue;
+      if (kept.every(k => Math.hypot(k.a[0] - m.a[0], k.a[1] - m.a[1]) * data.grid > spacing)) kept.push(m);
+    }
+  }
+  return kept;
+}
+
+function draw(view, only) {
+  const canvas = view.canvas, g = canvas.getContext("2d"), hybrid = !!view.tinted;
+  const pictures = hybrid && $("tint").checked ? view.tinted : view.pictures;
+  canvas.width = 2 * W + GAP; canvas.height = W;
+  g.drawImage(pictures[0], 0, 0, W, W);
+  g.drawImage(pictures[1], W + GAP, 0, W, W);
+  if (!only) {
+    const all = view.data.matches;
+    const kept = pick(view.data, hybrid ? all.filter(m => m.same) : all);
+    const dropped = hybrid && $("removed").checked ? pick(view.data, all.filter(m => !m.same)) : [];
+    view.shown = kept.concat(dropped);
+  }
+  for (const m of only ? [only] : view.shown) {
+    const a = [m.a[0] * W, m.a[1] * W], b = [W + GAP + m.b[0] * W, m.b[1] * W];
+    const removed = hybrid && !m.same;
+    // On the tinted pictures the kept lines are dark, so they stand out from the region colours.
+    const colour = removed ? "#e11d1d" : pictures === view.tinted ? "#111" : `hsl(${(m.a[1] * 300 + m.a[0] * 60) % 360} 85% 45%)`;
+    g.strokeStyle = g.fillStyle = colour;
+    g.lineWidth = only ? 3 : 1.5;
+    g.setLineDash(removed ? [7, 5] : []);
+    g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+    for (const p of [a, b]) { g.beginPath(); g.arc(...p, only ? 7 : 4, 0, 7); g.fill(); }
+    if (only) { g.font = "16px system-ui"; g.fillText("score " + m.score + (removed ? " (removed)" : ""), a[0] + 10, a[1] - 8); }
+  }
+}
+
+const redraw = () => [...views.match, ...views.hybrid].forEach(v => draw(v));
+$("tint").onchange = $("removed").onchange = redraw;
+for (const id of ["count", "score"]) $(id).oninput = () => { $(id + "Out").textContent = $(id).value; redraw(); };
+$("parts").oninput = () => { $("partsOut").textContent = $("parts").value; };
+</script>
+</html>
