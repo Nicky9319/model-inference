@@ -1,0 +1,433 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FLUX.2 klein in-between test bench</title>
+<style>
+  :root { color-scheme: light dark; --line: #8885; --accent: #3b82f6; }
+  body { font: 15px system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 24px; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  h1 { font-size: 22px; } h2 { font-size: 16px; margin-top: 0; }
+  .three, .four { display: grid; gap: 12px; }
+  .three { grid-template-columns: repeat(3, 1fr); }
+  .four { grid-template-columns: repeat(4, 1fr); }
+  .drop { border: 2px dashed var(--line); border-radius: 8px; padding: 10px; text-align: center; cursor: pointer; }
+  .drop.over { border-color: var(--accent); }
+  img.pic { width: 100%; aspect-ratio: 1; object-fit: contain; background: white; border: 1px solid var(--line); border-radius: 6px; }
+  figure { margin: 0; text-align: center; }
+  .muted { opacity: .7; font-size: 13px; }
+  .error { color: #dc2626; white-space: pre-wrap; }
+  button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
+  button.go { background: var(--accent); color: white; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  textarea { width: 100%; box-sizing: border-box; font: inherit; }
+  .flag { display: inline-block; margin: 0 14px 4px 0; font-size: 13px; white-space: nowrap; }
+  .flag::before { display: inline-block; width: 1.3em; font-weight: bold; }
+  .ok::before { content: '✓'; color: #16a34a; }
+  .busy::before { content: '●'; color: #f59e0b; }
+  .bad::before { content: '✕'; color: #dc2626; }
+  .wait::before { content: '○'; color: #888; }
+  pre { max-height: 180px; overflow: auto; font-size: 12px; background: #8881; padding: 8px; border-radius: 6px; white-space: pre-wrap; }
+  .run { border-top: 1px solid var(--line); padding: 12px 0; }
+  nav button { border: 0; border-bottom: 3px solid transparent; background: none; color: inherit; border-radius: 0; }
+  nav button.on { border-bottom-color: var(--accent); font-weight: 600; }
+  button.on:not(nav button) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  button:not(:disabled):active { transform: translateY(1px); filter: brightness(.85); }
+  .drop.busy { cursor: progress; border-color: #f59e0b; }
+  #clog { max-height: 260px; height: 260px; }
+  :root { --s1: #257de0; --grid: #e7e7e7; --ink2: #666; }
+  @media (prefers-color-scheme: dark) { :root { --s1: #338ced; --grid: #303030; --ink2: #9c9c9c; } }
+  .bars svg { width: 100%; max-width: 820px; height: auto; font-size: 12px; fill: var(--ink2); display: block; }
+  .bars svg g:hover rect { filter: brightness(1.2); }
+  .tiles { display: flex; flex-wrap: wrap; gap: 12px; }
+  .tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+  .tile b { display: block; font-size: 22px; }
+  table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--line); padding: 4px 10px; text-align: left; vertical-align: top; }
+  .good::before { content: '✓ '; color: #16a34a; }
+  .partial::before { content: '● '; color: #f59e0b; }
+  .failed::before { content: '✕ '; color: #dc2626; }
+</style>
+
+<h1>FLUX.2 klein 4B in-between test bench</h1>
+<nav><button id="tabTest" class="on">Test</button><button id="tabReport">Report</button></nav>
+<p></p>
+
+<div id="report" hidden>
+  <section><h2>Verdict</h2>
+    <p><b>The model runs well on the GPU; its in-betweens are not reliable enough to use unchecked.</b></p>
+    <ul>
+      <li><b>Flat colour with a detailed rough:</b> usable as a draft. It follows the overall pose, but often uncrosses the legs and adds outlines the key frames do not have.</li>
+      <li><b>Line art with a detailed rough:</b> hit or miss. The same inputs and prompt gave a wrong pose at seed 0 and a much closer one at seed 1.</li>
+      <li><b>Stick-figure rough:</b> does not work. The output is mostly frame A with extra arms from frame B.</li>
+    </ul>
+    <p class="muted">Judged by eye against the true middle frame. The roughs are made up (two are distorted copies of the true frame,
+    which helps the model more than a hand rough would). Few runs per setting.</p>
+    <div id="tiles" class="tiles"></div>
+  </section>
+  <section><h2>Seconds generating one image</h2><p class="muted">GPU time for 4 steps at 1024×1024. Hover a bar for the value.</p><div id="cGen" class="bars"></div></section>
+  <section><h2>Seconds from pressing Run to the result</h2><p class="muted">Includes waiting for a GPU. Only runs where this was recorded.</p><div id="cWall" class="bars"></div></section>
+  <section><h2>Model load time</h2><p class="muted">Once per GPU container.</p><div id="cLoad" class="bars"></div></section>
+  <section><h2>Peak GPU memory (GB)</h2><p class="muted">Allocated per job. The L40S has 48 GB.</p><div id="cMem" class="bars"></div></section>
+  <section><h2>Inputs, outputs and the true frame</h2><div id="sets"></div></section>
+  <section><h2>All runs</h2><div id="rTable" style="overflow-x:auto"></div></section>
+  <p id="rError" class="error"></p>
+</div>
+
+<div id="test">
+
+<section>
+  <h2>Status</h2>
+  <div id="flags"></div>
+  <p class="muted">A GPU starts when you press Run and shuts down about 60 seconds after the last job. The first run
+  after a pause usually takes about two minutes, and much longer if Modal has no free L40S (10 minutes has happened);
+  later ones take seconds.</p>
+  <details open><summary>Activity log</summary><pre id="events">Connecting…</pre></details>
+  <details open><summary>Container logs (live from Modal) <span id="cstate" class="muted"></span></summary>
+    <pre id="clog">Nothing yet. Lines appear when a container runs.</pre></details>
+</section>
+
+<section>
+  <h2>1. Three pictures</h2>
+  <p id="samples" hidden>Test sets: </p>
+  <div class="three" id="slots"></div>
+  <p class="muted">PNG, JPG, WEBP or SVG. The output takes the shape of frame A.</p>
+  <p id="upError" class="error"></p>
+</section>
+
+<section>
+  <h2>2. Settings</h2>
+  <textarea id="prompt" rows="4" aria-label="Prompt"></textarea>
+  <p>Prompt: <button id="pDefault">Default</button> <button id="pPose">Stick to the rough's pose</button></p>
+  <p>Seed <input id="seed" type="number" value="0" min="0" style="width:7em">
+     Steps <input id="steps" type="number" value="4" min="1" max="20" style="width:5em">
+     <span class="muted">The model is distilled for 4 steps.</span></p>
+  <button id="go" class="go" disabled>Run on Modal</button>
+  <p id="runError" class="error"></p>
+</section>
+
+<section>
+  <h2>3. Results (newest first)</h2>
+  <div id="results"><span class="muted">Nothing yet.</span></div>
+</section>
+
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SLOTS = {a: 'Frame A', b: 'Frame B', rough: 'Rough in-between'};
+const POSE_PROMPT = 'Clean up image 3. Keep every line of image 3 exactly where it is: same pose, same body angle, same position of head, arms and legs. Do not copy the pose of image 1 or image 2. Images 1 and 2 only show the character design and drawing style to apply: same line weight and same colours.';
+const chosen = {};
+let defaultPrompt = '', polling = false;
+let sending = false, running = null, online = false, loadingSet = false, logCount = -1;
+const busySlots = new Set(), stopping = new Set(), rows = new Map();
+
+// One place decides what can be pressed, so no press can be repeated while it is being handled.
+function controls() {
+  const ready = Object.keys(SLOTS).every(s => chosen[s]);
+  $('go').disabled = !online || !ready || sending || !!running || busySlots.size > 0 || loadingSet;
+  $('go').textContent = sending ? 'Sending…' : running ? `Running… ${running.elapsed} s` : 'Run on Modal';
+  for (const b of document.querySelectorAll('#samples button')) b.disabled = loadingSet || busySlots.size > 0 || !online;
+  for (const s of Object.keys(SLOTS)) $('drop-' + s).classList.toggle('busy', busySlots.has(s) || loadingSet);
+}
+const markPrompt = () => {
+  $('pDefault').classList.toggle('on', $('prompt').value === defaultPrompt);
+  $('pPose').classList.toggle('on', $('prompt').value === POSE_PROMPT);
+};
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {...options, headers: {'X-UI': '1', ...options.headers}});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+function show(slot, id) {
+  chosen[slot] = id;
+  const img = $('img-' + slot);
+  img.hidden = !id;
+  if (id) img.src = `/img/uploads/${id}.png`;
+  controls();
+}
+
+async function upload(slot, file) {
+  if (!file || busySlots.has(slot) || loadingSet) return;
+  busySlots.add(slot);
+  show(slot, null);
+  $('upError').textContent = '';
+  $('note-' + slot).textContent = 'Converting on Modal…';
+  try {
+    const name = file.name.replace(/[^\x20-\x7e]/g, '_');
+    show(slot, (await api('/prepare', {method: 'POST', body: file, headers: {'X-Filename': name}})).id);
+  } catch (e) { $('upError').textContent = e.message; }
+  $('note-' + slot).textContent = 'Drop or click to choose, or paste with Ctrl+V';
+  busySlots.delete(slot);
+  controls();
+}
+
+for (const [slot, label] of Object.entries(SLOTS)) {
+  $('slots').insertAdjacentHTML('beforeend', `<div class="drop" id="drop-${slot}"><b>${label}</b>
+    <div class="muted" id="note-${slot}">Drop or click to choose, or paste with Ctrl+V</div>
+    <img id="img-${slot}" class="pic" hidden alt="${label}">
+    <input type="file" hidden accept=".png,.jpg,.jpeg,.webp,.svg,image/*"></div>`);
+  const box = $('drop-' + slot), file = box.querySelector('input');
+  box.onclick = e => { if (e.target !== file && !busySlots.has(slot) && !loadingSet) file.click(); };
+  file.onchange = () => { upload(slot, file.files[0]); file.value = ''; };
+  box.ondragover = e => { e.preventDefault(); box.classList.add('over'); };
+  box.ondragleave = () => box.classList.remove('over');
+  box.ondrop = e => { e.preventDefault(); box.classList.remove('over'); upload(slot, e.dataTransfer.files[0]); };
+}
+
+async function sample(name, button) {
+  if (loadingSet) return;
+  loadingSet = true;
+  button.textContent = 'Loading…';
+  controls();
+  for (const b of $('samples').querySelectorAll('button')) b.classList.remove('on');
+  $('upError').textContent = '';
+  try {
+    const ids = await api('/sample', {method: 'POST', body: JSON.stringify({name})});
+    for (const slot in ids) show(slot, ids[slot]);
+    button.classList.add('on');
+  } catch (e) { $('upError').textContent = e.message; }
+  button.textContent = name;
+  loadingSet = false;
+  controls();
+}
+
+$('pDefault').onclick = () => { $('prompt').value = defaultPrompt; markPrompt(); };
+$('pPose').onclick = () => { $('prompt').value = POSE_PROMPT; markPrompt(); };
+$('prompt').oninput = markPrompt;
+
+$('go').onclick = async () => {
+  if (sending || running) return;
+  $('runError').textContent = '';
+  sending = true;
+  controls();
+  try {
+    await api('/run', {method: 'POST', body: JSON.stringify(
+      {...chosen, prompt: $('prompt').value, seed: +$('seed').value, steps: +$('steps').value})});
+    await poll();
+  } catch (e) { $('runError').textContent = e.message; }
+  sending = false;
+  controls();
+};
+
+const flag = (state, text) => `<span class="flag ${state}">${text}</span>`;
+
+function health(server, checks = {}, containers, queued) {
+  const tri = v => v === true ? 'ok' : v === false ? 'bad' : 'wait';
+  $('flags').innerHTML = flag(server ? 'ok' : 'bad', 'ui.py running')
+    + flag(server ? tri(checks.modal) : 'wait', 'Modal connection')
+    + flag(server ? tri(checks.upload) : 'wait', 'Picture converted')
+    + flag(server ? tri(checks.gpu) : 'wait', 'Last GPU run')
+    + (server && containers != null ? flag(containers ? 'busy' : 'wait', `GPU containers up now: ${containers}`) : '')
+    + (server && queued ? flag('busy', `Jobs waiting for a GPU: ${queued}`) : '');
+}
+
+function row(job) {
+  const div = document.createElement('div');
+  div.className = 'run';
+  const pic = (name, label) => `<figure><img class="pic" src="/img/from-ui/${job.run}/${name}.png" alt="${label}"><figcaption class="muted">${label}</figcaption></figure>`;
+  const last = job.state === 'done' ? pic('out', '<b>Output</b>')
+    : `<figure><div class="${job.state === 'failed' ? 'error' : 'muted'}"></div></figure>`;
+  div.innerHTML = `<div class="four">${pic('a', 'Frame A')}${pic('b', 'Frame B')}${pic('rough', 'Rough')}${last}</div>
+    <div class="muted info"></div><details><summary class="muted">Prompt</summary><div class="muted prompt"></div></details>`;
+  div.querySelector('.prompt').textContent = job.prompt;
+  const info = div.querySelector('.info');
+  info.textContent = `${job.run} · seed ${job.seed} · ${job.steps} steps` + (job.state === 'done'
+    ? ` · ${job.width}×${job.height} · ${job.seconds} s generating · ${job.wall_seconds} s in total · model load ${job.load_seconds} s · peak ${(job.peak_gpu_mib / 1024).toFixed(1)} GB · ${job.gpu} `
+    : ' ');
+  if (job.state === 'failed') div.querySelector('.error').textContent = job.error;
+  if (job.state === 'running') {
+    div.querySelector('figure div.muted').textContent = `Waiting for Modal… ${job.elapsed} s`;
+    const stop = document.createElement('button');
+    stop.textContent = stopping.has(job.run) ? 'Stopping…' : 'Stop';
+    stop.disabled = stopping.has(job.run);
+    stop.onclick = async () => {
+      stopping.add(job.run); stop.disabled = true; stop.textContent = 'Stopping…';
+      try { await api('/cancel', {method: 'POST', body: JSON.stringify({run: job.run})}); await poll(); }
+      catch (e) { stopping.delete(job.run); stop.disabled = false; stop.textContent = 'Stop'; $('runError').textContent = e.message; }
+    };
+    info.append(stop);
+  }
+  if (job.state === 'done') {
+    const link = document.createElement('a');
+    link.href = `/img/from-ui/${job.run}/out.png`; link.download = job.run + '.png'; link.textContent = 'Download PNG';
+    info.append(link);
+  }
+  return div;
+}
+
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    const {checks, containers, queued, events, jobs} = await api('/status');
+    health(true, checks, containers, queued);
+    $('events').textContent = events.slice().reverse().join('\n') || 'Nothing yet.';
+    online = true;
+    running = jobs.find(j => j.state === 'running') || null;
+    drawRows(jobs);
+  } catch (e) {
+    online = false;
+    health(false);
+    $('events').textContent = 'Lost contact with ui.py: ' + e.message;
+  }
+  await pollLogs();
+  controls();
+  polling = false;
+}
+
+// A row is rebuilt only when its state changes, so an opened prompt stays open and pictures do not flicker.
+function drawRows(jobs) {
+  if (jobs.length && !rows.size) $('results').textContent = '';
+  for (const job of jobs) {
+    let old = rows.get(job.run);
+    if (!old || old.state !== job.state) {
+      const el = row(job);
+      if (old) {
+        el.querySelector('details').open = old.el.querySelector('details').open;
+        old.el.replaceWith(el);
+      } else $('results').prepend(el);
+      rows.set(job.run, old = {state: job.state, el});
+    } else if (job.state === 'running') {
+      old.el.querySelector('figure div.muted').textContent = `Waiting for Modal… ${job.elapsed} s`;
+    }
+  }
+}
+
+async function pollLogs() {
+  try {
+    const {count, lines} = await api('/logs');
+    $('cstate').textContent = '';
+    if (count === logCount || !lines.length) return;
+    logCount = count;
+    const box = $('clog');
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+    const from = box.scrollTop;
+    box.textContent = lines.join('\n');
+    box.scrollTop = atEnd ? box.scrollHeight : from;  // never pull the view away from someone reading back
+  } catch { $('cstate').textContent = '(not updating)'; }
+}
+
+// ---- Report tab ----
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+
+function bars(box, items, digits, unit) {
+  const W = 820, L = 330, R = 70, H = 20, max = Math.max(...items.map(i => i.value));
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${items.length * H + 4}">` + items.map((it, k) => {
+    const w = Math.max(2, (W - L - R) * it.value / max), y = k * H + 2, v = it.value.toFixed(digits) + ' ' + unit;
+    return `<g><title>${esc(it.label)}: ${v}</title><rect x="0" y="${y}" width="${W}" height="${H}" fill="transparent"/>`
+      + `<text x="${L - 8}" y="${y + 13}" text-anchor="end">${esc(it.label)}</text>`
+      + `<path fill="var(--s1)" d="M${L},${y + 3}h${w - 2}q2,0 2,4v6q0,4 -2,4h${2 - w}z"/>`
+      + `<text x="${L + w + 6}" y="${y + 13}">${v}</text></g>`;
+  }).join('') + '</svg>';
+}
+
+let loading = false;
+async function loadReport() {
+  if (loading) return;
+  loading = true;
+  $('rError').textContent = '';
+  if (!$('tiles').childElementCount) $('tiles').textContent = 'Loading…';
+  try {
+    const {runs, sets} = await api('/report');
+    if (!runs.length) { $('tiles').textContent = 'No results on disk yet.'; loading = false; return; }
+    runs.sort((a, b) => a.set.localeCompare(b.set) || a.prompt_label.localeCompare(b.prompt_label) || a.seed - b.seed);
+    const label = r => `${r.set} · ${r.prompt_label} · seed ${r.seed}${r.source === 'page' ? ' · page' : ''}`;
+    const series = (key, scale = 1) => runs.filter(r => r[key] != null).map(r => ({label: label(r), value: r[key] / scale}));
+    const median = a => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    const count = v => runs.filter(r => r.verdict === v).length;
+    const tile = (v, t) => `<div class="tile"><b>${v}</b>${t}</div>`;
+    $('tiles').innerHTML = tile(runs.length, 'images made') + tile(median(runs.map(r => r.seconds)).toFixed(1) + ' s', 'median per image')
+      + tile(median(runs.map(r => r.load_seconds)).toFixed(1) + ' s', 'median model load')
+      + tile((Math.max(...runs.map(r => r.peak_gpu_mib)) / 1024).toFixed(1) + ' GB', 'peak GPU memory')
+      + tile(`${count('good')} / ${count('partial')} / ${count('failed')}`, 'good / partial / failed');
+    bars($('cGen'), series('seconds'), 1, 's');
+    bars($('cWall'), series('wall_seconds'), 0, 's');
+    bars($('cLoad'), series('load_seconds'), 1, 's');
+    bars($('cMem'), series('peak_gpu_mib', 1024), 1, 'GB');
+    const fig = (src, cap) => `<figure><img class="pic" loading="lazy" src="/img/${src}" alt=""><figcaption class="muted">${cap}</figcaption></figure>`;
+    const out = r => fig(r.out, `<b>${esc(r.prompt_label)}, seed ${r.seed}</b><br><span class="${r.verdict}">${r.verdict}</span><br>${esc(r.note)}`);
+    $('sets').innerHTML = sets.map(set => `<h3>${esc(set)}</h3><div class="four">`
+        + [['a', 'Frame A'], ['b', 'Frame B'], ['rough', 'Rough'], ['truth', 'True middle frame']]
+          .map(([f, cap]) => fig(`testdata/${set}/${f}.png`, cap)).join('')
+        + '</div><p class="muted">Outputs</p><div class="four">' + runs.filter(r => r.set === set).map(out).join('') + '</div>').join('');
+    $('rTable').innerHTML = '<table><tr><th>set</th><th>prompt</th><th>seed</th><th>image s</th><th>load s</th><th>total s</th>'
+      + '<th>GB</th><th>verdict</th><th>what is wrong or right</th></tr>' + runs.map(r => `<tr><td>${esc(r.set)}</td>`
+      + `<td>${esc(r.prompt_label)}</td><td>${r.seed}</td><td>${r.seconds.toFixed(1)}</td><td>${r.load_seconds.toFixed(1)}</td>`
+      + `<td>${r.wall_seconds == null ? '–' : Math.round(r.wall_seconds)}</td><td>${(r.peak_gpu_mib / 1024).toFixed(1)}</td>`
+      + `<td><span class="${r.verdict}">${r.verdict}</span></td><td>${esc(r.note)}</td></tr>`).join('') + '</table>';
+  } catch (e) { $('rError').textContent = 'Could not load the report: ' + e.message; $('tiles').textContent = ''; }
+  loading = false;
+}
+
+function tab(name) {
+  $('report').hidden = name !== 'report'; $('test').hidden = name !== 'test';
+  $('tabReport').classList.toggle('on', name === 'report'); $('tabTest').classList.toggle('on', name === 'test');
+  history.replaceState(null, '', name === 'report' ? '#report' : '/');
+  if (name === 'report') loadReport();
+}
+$('tabTest').onclick = () => tab('test');
+$('tabReport').onclick = () => tab('report');
+
+api('/config').then(({prompt, samples}) => {
+  defaultPrompt = $('prompt').value = prompt;
+  $('samples').hidden = !samples.length;
+  for (const name of samples) {
+    const button = document.createElement('button');
+    button.textContent = name; button.onclick = () => sample(name, button);
+    $('samples').append(button, ' ');
+  }
+  markPrompt();
+  controls();
+});
+if (location.hash === '#report') tab('report');
+setInterval(poll, 2000);
+poll();
+
+// Paste from the clipboard: a copied image, or copied SVG code.
+function clipboardPicture(data) {
+  const image = [...data.files].find(f => f.type.startsWith('image/'));
+  if (image) return image;
+  const text = data.getData('image/svg+xml') || data.getData('text/plain');
+  return /^\s*(<\?xml[\s\S]*?)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[\s\S]*?>\s*)?<svg[\s>]/i.test(text)
+    ? new File([text], 'pasted.svg', {type: 'image/svg+xml'}) : null;
+}
+function pasteNote(text) {
+  let note = document.getElementById('pasteNote');
+  if (!note) {
+    note = Object.assign(document.createElement('div'), {id: 'pasteNote'});
+    note.style.cssText = 'position:fixed;right:16px;bottom:16px;padding:10px 14px;border-radius:8px;background:#222;color:#fff;border:1px solid #666;z-index:99';
+    document.body.append(note);
+  }
+  note.textContent = text; note.hidden = false;
+  clearTimeout(note.timer); note.timer = setTimeout(() => note.hidden = true, 3500);
+}
+// a drop that misses the box must not make the browser leave the page
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => e.preventDefault());
+addEventListener('paste', e => {
+  const file = clipboardPicture(e.clipboardData);
+  if (!file) {
+    if (!e.target.closest?.('input, textarea')) pasteNote('No picture in the clipboard. Copy an image or SVG code, or drag the file in.');
+    return;
+  }
+  e.preventDefault();
+  pasteInto(file);
+});
+
+let hovered = null;
+for (const key in SLOTS) {
+  $('drop-' + key).addEventListener('mouseenter', () => hovered = key);
+  $('drop-' + key).addEventListener('mouseleave', () => hovered = null);
+}
+function pasteInto(file) {
+  const key = hovered || Object.keys(SLOTS).find(k => !chosen[k] && !busySlots.has(k));
+  if (!$('drop-' + Object.keys(SLOTS)[0]).offsetParent) return pasteNote('Switch to the Test tab to paste a picture.');
+  if (!key) return pasteNote('All boxes are full. Hover over the one to replace, then paste.');
+  if (busySlots.has(key) || loadingSet) return pasteNote('Still converting. Paste again in a moment.');
+  pasteNote('Pasted into ' + SLOTS[key] + ' ✓');
+  upload(key, file);
+}
+</script>

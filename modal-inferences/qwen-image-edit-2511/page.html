@@ -1,0 +1,452 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qwen-Image-Edit in-between test bench</title>
+<style>
+  :root { color-scheme: light dark; --line: #8885; --accent: #3b82f6; }
+  body { font: 15px system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 24px; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  h1 { font-size: 22px; } h2 { font-size: 16px; margin-top: 0; }
+  .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .drop { border: 2px dashed var(--line); border-radius: 8px; padding: 10px; text-align: center; cursor: pointer; }
+  .drop.over { border-color: var(--accent); }
+  img { width: 100%; aspect-ratio: 1; object-fit: contain; background: white; border: 1px solid var(--line); border-radius: 6px; }
+  figure { margin: 0; text-align: center; font-size: 13px; }
+  .muted { opacity: .7; font-size: 13px; }
+  .error { color: #dc2626; white-space: pre-wrap; }
+  textarea { width: 100%; box-sizing: border-box; font: inherit; }
+  button, select, input { font: inherit; }
+  button { padding: 8px 16px; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
+  button.go { background: var(--accent); color: white; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .flag { display: inline-block; margin: 0 14px 4px 0; font-size: 13px; white-space: nowrap; }
+  .flag::before { display: inline-block; width: 1.3em; font-weight: bold; }
+  .ok::before { content: '✓'; color: #16a34a; }
+  .busy::before { content: '●'; color: #f59e0b; }
+  .bad::before { content: '✕'; color: #dc2626; }
+  .wait::before { content: '○'; color: #888; }
+  pre { max-height: 180px; overflow: auto; font-size: 12px; background: #8881; padding: 8px; border-radius: 6px; white-space: pre-wrap; }
+  .run { border-top: 1px solid var(--line); padding: 12px 0; }
+  progress { width: 260px; }
+  nav button { border: 0; border-bottom: 3px solid transparent; background: none; color: inherit; border-radius: 0; }
+  nav button.on { border-bottom-color: var(--accent); font-weight: 600; }
+  :root { --s1: #257de0; --s2: #f47230; --grid: #e7e7e7; --ink2: #666; }
+  @media (prefers-color-scheme: dark) { :root { --s1: #338ced; --s2: #e76624; --grid: #303030; --ink2: #9c9c9c; } }
+  #logs { max-height: 320px; min-height: 80px; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 12px; }
+  .tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+  .tile b { display: block; font-size: 22px; }
+  .chart svg { width: 100%; max-width: 760px; height: auto; font-size: 12px; fill: var(--ink2); display: block; }
+  .legend span { margin-right: 14px; font-size: 13px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
+  table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--line); padding: 4px 10px; text-align: right; }
+  td.text, th.text { text-align: left; }
+  .grade { font-weight: 600; }
+</style>
+
+<h1>Qwen-Image-Edit-2511: in-between test bench</h1>
+<nav><button id="tabTest" class="on">Test</button><button id="tabReport">Report</button></nav>
+<p></p>
+
+<div id="report" hidden>
+  <p id="rState" class="muted" role="status"></p>
+  <section><h2>Verdict</h2><p id="rSummary"></p><div id="tiles" class="tiles"></div></section>
+  <section><h2>Time per image, seconds</h2><p class="muted">Generation only. Hover a bar for the run.</p><div id="rTime" class="chart"></div></section>
+  <section><h2>Model load, seconds</h2><p class="muted">Once per container start; runs that shared a warm container show the same value.</p><div id="rLoad" class="chart"></div></section>
+  <section><h2>Peak GPU memory, GB</h2><p class="muted">Reserved by PyTorch, on an 80 GB card.</p><div id="rMem" class="chart"></div></section>
+  <section><h2>Pictures, by test set</h2><p class="muted">The true frame is the real view between A and B. The rough was made from it, so it is an easier hint than a hand-drawn rough.</p><div id="rRuns"></div></section>
+  <section><h2>All runs</h2><div id="rTable" style="overflow-x:auto"></div></section>
+</div>
+
+<div id="test">
+
+<section>
+  <h2>Status</h2>
+  <div id="flags"></div>
+  <details open><summary>Activity log</summary><pre id="events">Connecting…</pre></details>
+</section>
+
+<section>
+  <h2>1. Pictures</h2>
+  <p>Sample set: <select id="sample"><option value="">none (upload your own)</option></select></p>
+  <div class="row" id="slots"></div>
+  <p class="muted">PNG, JPG, WEBP or SVG. Each is turned into a PNG on a white background before it is sent.</p>
+</section>
+
+<section>
+  <h2>2. Settings</h2>
+  <textarea id="prompt" rows="3"></textarea>
+  <p>Seed <input id="seed" type="number" min="0" value="0" style="width:8em">
+     Steps <input id="steps" type="number" min="1" max="100" style="width:5em"></p>
+  <button id="go" class="go" disabled>Run on Modal (paid GPU)</button>
+  <span class="muted">A cold start loads 58 GB first and takes a few minutes. The GPU stops 60 s after the last run.</span>
+  <p id="sent" role="status"></p>
+  <p id="runError" class="error"></p>
+</section>
+
+<section>
+  <h2>Container logs</h2>
+  <p class="muted" id="logState">Connecting…</p>
+  <pre id="logs"></pre>
+</section>
+
+<section><h2>3. Runs</h2><div id="running"></div><div id="history"><span class="muted">Nothing yet.</span></div></section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const KEYS = {frame_a: 'Frame A (before)', rough: 'Rough in-between', frame_b: 'Frame B (after)'};
+const chosen = {};
+let polling = false, drawn = '', sample = '', lastLine = 0;
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {...options, headers: {'X-UI': '1'}});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+// any picture the browser can show (SVG too) -> base64 PNG on white, at most 2048 px
+async function toPng(src) {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const w = img.naturalWidth || 1024, h = img.naturalHeight || 1024;
+  const vector = src.startsWith('data:image/svg');
+  const scale = vector ? 1024 / Math.max(w, h) : Math.min(1, 2048 / Math.max(w, h));
+  const canvas = Object.assign(document.createElement('canvas'), {width: Math.round(w * scale), height: Math.round(h * scale)});
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = 'white';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/png').split(',')[1];
+}
+
+async function choose(key, src) {
+  const box = $('slot-' + key);
+  delete chosen[key];
+  try {
+    chosen[key] = await toPng(src);
+    box.querySelector('img').src = 'data:image/png;base64,' + chosen[key];
+    box.querySelector('img').hidden = false;
+    $('runError').textContent = '';
+  } catch (e) {
+    box.querySelector('img').hidden = true;
+    $('runError').textContent = `Could not read the picture for ${KEYS[key]}.`;
+  }
+  ready();
+}
+
+// Run is off while a press is being sent, so one click means one run
+let sending = false;
+function ready() {
+  $('go').disabled = sending || Object.keys(chosen).length < 3;
+  $('go').textContent = sending ? 'Sending…' : 'Run on Modal (paid GPU)';
+}
+
+function fromFile(key, file) {
+  if (!file) return;
+  sample = $('sample').value = '';  // no longer the sample set
+  const reader = new FileReader();
+  reader.onload = () => choose(key, reader.result);
+  reader.readAsDataURL(file);
+}
+
+for (const [key, label] of Object.entries(KEYS)) {
+  $('slots').insertAdjacentHTML('beforeend', `<div class="drop" id="slot-${key}"><b>${label}</b><br>
+    <span class="muted">drop, click or Ctrl+V</span><input type="file" accept=".png,.jpg,.jpeg,.webp,.svg,image/*" hidden><img hidden alt="${label}"></div>`);
+  const box = $('slot-' + key), input = box.querySelector('input');
+  box.onclick = e => { if (e.target !== input) input.click(); };
+  input.onchange = () => { fromFile(key, input.files[0]); input.value = ''; };
+  box.ondragover = e => { e.preventDefault(); box.classList.add('over'); };
+  box.ondragleave = () => box.classList.remove('over');
+  box.ondrop = e => { e.preventDefault(); box.classList.remove('over'); fromFile(key, e.dataTransfer.files[0]); };
+}
+
+$('sample').onchange = async () => {
+  const name = sample = $('sample').value;
+  if (!name) return;
+  $('sample').disabled = true;
+  $('sent').textContent = `Loading ${name}…`;
+  Object.keys(KEYS).forEach(key => delete chosen[key]);
+  ready();
+  await Promise.all(Object.keys(KEYS).map(key => choose(key, `/samples/${name}/${key}.png`)));
+  $('sample').disabled = false;
+  $('sent').textContent = `✓ ${name} loaded.`;
+};
+
+$('go').onclick = async () => {
+  $('runError').textContent = $('sent').textContent = '';
+  sending = true; ready();
+  try {
+    await api('/run', {method: 'POST', body: JSON.stringify(
+      {...chosen, sample, prompt: $('prompt').value, seed: +$('seed').value, steps: +$('steps').value})});
+    $('sent').textContent = '✓ Sent. Progress is under Runs below.';
+    poll();
+  } catch (e) { $('runError').textContent = e.message; }
+  sending = false; ready();
+};
+
+const flag = (state, text) => `<span class="flag ${state}">${text}</span>`;
+
+function health(server, s) {
+  const running = s?.jobs.find(j => j.state === 'running');
+  const gpu = s?.gpu?.state, step = s?.jobs.map(j => j.progress).find(p => p);
+  $('flags').innerHTML = flag(server ? 'ok' : 'bad', 'ui.py running')
+    + flag(!server ? 'wait' : s.checks.modal ? 'ok' : 'bad', 'Modal connection')
+    + flag(!running ? 'wait' : gpu === 'ready' ? 'ok' : 'busy', !running ? 'GPU idle' : gpu === 'ready' ? 'Model loaded' : gpu === 'loading' ? 'Loading 58 GB model' : 'Waiting for a GPU')
+    + flag(running && step ? 'busy' : 'wait', step && running ? `Step ${step.step} of ${step.of}` : 'Generating');
+}
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+// one row per unfinished run, updated in place so a button is never replaced under the pointer
+const rows = new Map();
+function makeRow(job) {
+  const row = el('div', undefined, 'run'), bar = el('progress'), note = el('span', '', 'muted');
+  const error = el('div', '', 'error'), stop = el('button');
+  stop.onclick = async () => {
+    stop.disabled = true; stop.textContent = 'Stopping…';
+    try {
+      await api('/cancel', {method: 'POST', body: JSON.stringify({id: job.id})});
+      row.remove(); rows.delete(job.id);
+    } catch (e) { error.textContent = e.message; stop.disabled = false; stop.textContent = 'Stop'; }
+  };
+  row.append(el('b', job.id), ' ', bar, note, ' ', stop, error);
+  $('running').append(row);
+  return {row, bar, note, error, stop};
+}
+
+function showRunning(jobs) {
+  for (const job of jobs) {
+    if (!rows.has(job.id)) rows.set(job.id, makeRow(job));
+    const r = rows.get(job.id), failed = job.state === 'failed';
+    if (job.progress) { r.bar.max = job.progress.of; r.bar.value = job.progress.step; }
+    r.bar.hidden = failed;
+    r.note.textContent = failed ? '' : ` ${job.elapsed} s since sent`
+      + (job.progress ? ` · step ${job.progress.step}/${job.progress.of}` : ' · waiting for the GPU');
+    if (failed) r.error.textContent = job.error;
+    if (!r.stop.disabled) r.stop.textContent = failed ? 'Remove' : 'Stop';
+  }
+  for (const [id, r] of rows) if (!jobs.some(j => j.id === id)) { r.row.remove(); rows.delete(id); }
+}
+
+function historyRow(run) {
+  const row = el('div', undefined, 'run');
+  row.append(el('b', run.id), el('div', `${run.seconds} s generating · ${run.wall_seconds} s from send to result · `
+    + `model load ${run.load_seconds} s · peak GPU ${(run.peak_gpu_mib / 1024).toFixed(1)} GB · ${run.steps} steps · seed ${run.seed} · ${run.size.join('×')}`, 'muted'),
+    el('div', run.prompt, 'muted'));
+  const strip = el('div', undefined, 'strip');
+  for (const [key, label] of [...Object.entries(KEYS), ['out', 'Output']]) {
+    const figure = el('figure'), link = el('a'), img = el('img');
+    img.src = `/history/${run.id}/${key}.png`; img.alt = label;
+    link.href = img.src; link.target = '_blank'; link.append(img);
+    figure.append(link, el('figcaption', label));
+    if (key === 'out') {
+      const download = el('a', 'Download PNG');
+      download.href = img.src; download.download = run.id + '.png';
+      figure.append(download);
+    }
+    strip.append(figure);
+  }
+  row.append(strip);
+  return row;
+}
+
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    const s = await api('/status');
+    health(true, s);
+    $('events').textContent = s.events.slice().reverse().join('\n') || 'Nothing yet.';
+    showRunning(s.jobs);
+    const state = JSON.stringify(s.history);
+    if (state !== drawn) {
+      drawn = state;
+      $('sent').textContent = '';
+      if (s.history.length) $('history').replaceChildren(...s.history.map(historyRow));
+    }
+  } catch (e) {
+    health(false);
+    $('events').textContent = 'Lost contact with ui.py: ' + e.message;
+  }
+  polling = false;
+}
+
+// ---- container logs ----
+async function pollLogs() {
+  try {
+    const {following, lines} = await api('/logs');
+    const box = $('logs'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 8;
+    if ((lines.at(-1)?.[0] || 0) < lastLine) { box.replaceChildren(); lastLine = 0; }  // ui.py restarted
+    for (const [n, text] of lines) if (n > lastLine) { box.append(el('div', text)); lastLine = n; }
+    while (box.children.length > 300) {
+      const height = box.firstChild.offsetHeight;
+      box.firstChild.remove();
+      if (!atEnd) box.scrollTop -= height;  // keep the reader on the same line
+    }
+    if (atEnd) box.scrollTop = box.scrollHeight;
+    $('logState').textContent = !following ? 'Log stream ended. Restart ui.py to reconnect.'
+      : lines.length ? 'Live from Modal. Scroll up to pause; scroll to the bottom to follow again.'
+      : 'Live. Nothing yet: lines appear when a container starts.';
+  } catch (e) { $('logState').textContent = 'Lost contact with ui.py.'; }
+  setTimeout(pollLogs, 1000);
+}
+
+// ---- Report tab ----
+const PROMPTS = [['original prompt', 'var(--s1)'], ['line-art prompt', 'var(--s2)'], ['other prompt', 'var(--ink2)']];
+const promptKind = p => p.includes('No color') ? 1 : p.startsWith('Picture 1 is the previous frame,') ? 0 : 2;
+const setName = r => r.set || 'own pictures';
+
+function barChart(box, runs, value, digits) {
+  const W = 760, H = 250, L = 44, T = 18, B = 40;
+  const top = Math.max(...runs.map(value)) * 1.1 || 1, step = (W - L) / runs.length, width = Math.min(40, step * 0.6);
+  const Y = v => T + (H - T - B) * (1 - v / top);
+  let svg = '';
+  for (let i = 0; i <= 4; i++) {
+    const v = top * i / 4;
+    svg += `<line x1="${L}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${v.toFixed(0)}</text>`;
+  }
+  runs.forEach((r, i) => {
+    const x = L + step * i + (step - width) / 2, v = value(r), y = Y(v), kind = PROMPTS[promptKind(r.prompt)];
+    const h = Y(0) - y, round = Math.min(4, h);
+    svg += `<g><title>${r.id}\n${kind[0]}, ${r.steps} steps: ${v.toFixed(digits)}</title>`
+      + `<path fill="${kind[1]}" d="M${x} ${Y(0)}V${y + round}q0 ${-round} ${round} ${-round}h${width - 2 * round}q${round} 0 ${round} ${round}V${Y(0)}z"/>`
+      + `<text x="${x + width / 2}" y="${y - 4}" text-anchor="middle">${v.toFixed(digits)}</text>`
+      + `<text x="${x + width / 2}" y="${H - 22}" text-anchor="middle">${setName(r)}</text>`
+      + `<text x="${x + width / 2}" y="${H - 7}" text-anchor="middle">${r.steps} steps</text></g>`;
+  });
+  const used = [...new Set(runs.map(r => promptKind(r.prompt)))].sort();
+  box.innerHTML = `<div class="legend">${used.map(k => `<span><i style="background:${PROMPTS[k][1]}"></i>${PROMPTS[k][0]}</span>`).join('')}</div>`
+    + `<svg viewBox="0 0 ${W} ${H}">${svg}</svg>`;
+}
+
+function picture(src, label) {
+  const figure = el('figure'), link = el('a'), img = el('img');
+  img.src = link.href = src; img.alt = label; link.target = '_blank';
+  link.append(img);
+  figure.append(link, el('figcaption', label));
+  return figure;
+}
+
+async function loadReport() {
+  $('rState').textContent = 'Loading…';
+  try {
+    const {summary, runs} = await api('/report');
+    if (!runs.length) { $('rState').textContent = 'No finished runs yet.'; return; }
+    runs.sort((a, b) => setName(a).localeCompare(setName(b)) || a.id.localeCompare(b.id));
+    $('rSummary').textContent = summary;
+    const mean = key => runs.reduce((sum, r) => sum + r[key], 0) / runs.length;
+    const full = runs.filter(r => r.steps === 40);
+    $('tiles').replaceChildren(...[
+      [runs.length, 'finished runs'],
+      [full.length ? `${(full.reduce((s, r) => s + r.seconds, 0) / full.length).toFixed(0)} s` : '–', 'average per image at 40 steps'],
+      [`${mean('load_seconds').toFixed(0)} s`, 'average model load'],
+      [`${(Math.max(...runs.map(r => r.peak_gpu_mib)) / 1024).toFixed(1)} GB`, 'peak GPU memory'],
+      [`${runs.filter(r => r.grade === 'close').length} / ${runs.filter(r => r.grade !== 'not judged').length}`, 'judged runs that came close'],
+    ].map(([big, label]) => { const tile = el('div', undefined, 'tile'); tile.append(el('b', big), label); return tile; }));
+    barChart($('rTime'), runs, r => r.seconds, 0);
+    barChart($('rLoad'), runs, r => r.load_seconds, 0);
+    barChart($('rMem'), runs, r => r.peak_gpu_mib / 1024, 1);
+
+    $('rRuns').replaceChildren(...runs.map(r => {
+      const row = el('div', undefined, 'run'), strip = el('div', undefined, 'strip');
+      row.append(el('b', `${setName(r)} · ${PROMPTS[promptKind(r.prompt)][0]} · ${r.steps} steps`),
+        el('div', `${r.grade === 'close' ? '◐' : r.grade === 'failed' ? '✕' : '○'} ${r.grade}. ${r.note}`, 'grade'));
+      strip.append(picture(`/history/${r.id}/rough.png`, 'Rough in'), picture(`/history/${r.id}/out.png`, 'Output'),
+        r.truth ? picture(`/samples/${r.set}/truth.png`, 'True frame') : el('figure', 'No true frame'),
+        picture(`/history/${r.id}/frame_a.png`, 'Frame A'));
+      const full = el('details');
+      full.append(el('summary', 'Prompt and frame B', 'muted'), el('p', r.prompt, 'muted'));
+      const b = picture(`/history/${r.id}/frame_b.png`, 'Frame B');
+      b.style.maxWidth = '240px';
+      full.append(b);
+      row.append(strip, full);
+      return row;
+    }));
+
+    const table = el('table');
+    const line = (cells, tag) => {
+      const tr = el('tr');
+      cells.forEach((c, i) => tr.append(el(tag, c, i < 2 || i > 7 ? 'text' : '')));
+      table.append(tr);
+    };
+    line(['set', 'prompt', 'steps', 'seed', 'seconds', 'load s', 'send to result s', 'GPU GB', 'verdict', 'run'], 'th');
+    for (const r of runs) line([setName(r), PROMPTS[promptKind(r.prompt)][0], r.steps, r.seed, r.seconds, r.load_seconds,
+      r.wall_seconds, (r.peak_gpu_mib / 1024).toFixed(1), r.grade, r.id], 'td');
+    $('rTable').replaceChildren(table);
+    $('rState').textContent = '';
+  } catch (e) { $('rState').textContent = 'Could not load the report: ' + e.message; }
+}
+
+function tab(name) {
+  $('report').hidden = name !== 'report'; $('test').hidden = name !== 'test';
+  $('tabReport').classList.toggle('on', name === 'report'); $('tabTest').classList.toggle('on', name === 'test');
+  history.replaceState(null, '', name === 'report' ? '#report' : '/');
+  if (name === 'report') loadReport();  // reread each time: new runs show up
+}
+$('tabTest').onclick = () => tab('test');
+$('tabReport').onclick = () => tab('report');
+if (location.hash === '#report') tab('report');
+pollLogs();
+
+api('/setup').then(s => {
+  $('prompt').value = s.prompt;
+  $('steps').value = s.steps;
+  for (const name of s.samples) $('sample').append(el('option', name));
+});
+setInterval(poll, 3000);
+poll();
+
+// Paste from the clipboard: a copied image, or copied SVG code.
+function clipboardPicture(data) {
+  const image = [...data.files].find(f => f.type.startsWith('image/'));
+  if (image) return image;
+  const text = data.getData('image/svg+xml') || data.getData('text/plain');
+  return /^\s*(<\?xml[\s\S]*?)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[\s\S]*?>\s*)?<svg[\s>]/i.test(text)
+    ? new File([text], 'pasted.svg', {type: 'image/svg+xml'}) : null;
+}
+function pasteNote(text) {
+  let note = document.getElementById('pasteNote');
+  if (!note) {
+    note = Object.assign(document.createElement('div'), {id: 'pasteNote'});
+    note.style.cssText = 'position:fixed;right:16px;bottom:16px;padding:10px 14px;border-radius:8px;background:#222;color:#fff;border:1px solid #666;z-index:99';
+    document.body.append(note);
+  }
+  note.textContent = text; note.hidden = false;
+  clearTimeout(note.timer); note.timer = setTimeout(() => note.hidden = true, 3500);
+}
+// a drop that misses the box must not make the browser leave the page
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => e.preventDefault());
+addEventListener('paste', e => {
+  const file = clipboardPicture(e.clipboardData);
+  if (!file) {
+    if (!e.target.closest?.('input, textarea')) pasteNote('No picture in the clipboard. Copy an image or SVG code, or drag the file in.');
+    return;
+  }
+  e.preventDefault();
+  pasteInto(file);
+});
+
+let hovered = null;
+for (const key in KEYS) {
+  $('slot-' + key).addEventListener('mouseenter', () => hovered = key);
+  $('slot-' + key).addEventListener('mouseleave', () => hovered = null);
+}
+function pasteInto(file) {
+  const key = hovered || Object.keys(KEYS).find(k => !chosen[k]);
+  if (!$('slot-' + Object.keys(KEYS)[0]).offsetParent) return pasteNote('Switch to the Test tab to paste a picture.');
+  if (!key) return pasteNote('All boxes are full. Hover over the one to replace, then paste.');
+  pasteNote('Pasted into ' + KEYS[key] + ' ✓');
+  fromFile(key, file);
+}
+</script>

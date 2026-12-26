@@ -1,0 +1,331 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bizarre Pose Estimator: character pose</title>
+<style>
+  :root { color-scheme: light dark; --line: #8885; --accent: #3b82f6; }
+  body { font: 15px system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 22px; margin-bottom: 4px; } h2 { font-size: 16px; margin-top: 0; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .muted { opacity: .7; font-size: 13px; }
+  .error { color: #dc2626; white-space: pre-wrap; }
+  #drop { border: 2px dashed var(--line); border-radius: 8px; padding: 28px; text-align: center; cursor: pointer; }
+  body.over #drop { border-color: var(--accent); background: #3b82f61a; }
+  button, select { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
+  label { margin-right: 14px; white-space: nowrap; }
+  .layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  canvas { background: white; border: 1px solid var(--line); border-radius: 8px; max-width: 100%; max-height: 75vh; }
+  table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; width: 100%; }
+  th, td { border-bottom: 1px solid var(--line); padding: 2px 8px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  #history { display: flex; flex-wrap: wrap; gap: 8px; }
+  #history button { width: 130px; padding: 6px; font-size: 12px; text-align: left; overflow: hidden; }
+  #history button.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  #history img { width: 100%; height: 100px; object-fit: contain; background: white; border-radius: 4px; }
+  #history span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #staged { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+  #staged figure { margin: 0; font-size: 12px; max-width: 100%; }
+  #staged img { display: block; max-width: 100%; max-height: 320px; background: white; border: 1px solid var(--line); border-radius: 8px; }
+  #run { background: var(--accent); color: white; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
+</style>
+
+<h1>Bizarre Pose Estimator: character pose</h1>
+<p class="muted">bizarre-pose-estimator on Modal: 17 body keypoints, a bounding box and a character mask.
+Made for one full-body illustrated character per picture.</p>
+
+<section>
+  <div id="drop">Drop pictures anywhere on the page, paste with Ctrl+V, or click here to choose</div>
+  <input id="file" type="file" accept="image/*,.svg" multiple hidden>
+  <div id="staged"></div>
+  <p><label>Run on <select id="device">
+    <option value="cpu">CPU (4 cores)</option>
+    <option value="gpu">GPU (T4)</option>
+  </select></label>
+  <label><input type="checkbox" id="trim" checked> Trim white space</label>
+  <button id="run" disabled>Run</button>
+  <button id="clear" hidden>Clear</button></p>
+  <p class="muted">Nothing is sent until you press Run. Each picture is then a paid Modal run; the first one also waits for the container to start.</p>
+  <p id="error" class="error"></p>
+</section>
+
+<section id="view" hidden>
+  <h2 id="title"></h2>
+  <p id="info" class="muted"></p>
+  <p id="runError" class="error"></p>
+  <button id="stop" hidden>Stop this run</button>
+  <p id="controls">
+    <label><input type="checkbox" id="showSkeleton" checked> Skeleton</label>
+    <label><input type="checkbox" id="showBox" checked> Box</label>
+    <label><input type="checkbox" id="showMask"> Mask</label>
+    <label><input type="checkbox" id="showNames"> Joint names</label>
+    <button id="savePng">Save this view (.png)</button>
+    <button id="saveJson">Save keypoints (.json)</button>
+  </p>
+  <div class="layout"><canvas id="canvas"></canvas><div id="points"></div></div>
+  <p id="legend" class="muted"><b style="color:#2563eb">Blue</b>: the character's left.
+  <b style="color:#ea580c">Orange</b>: the character's right. Hover a table row to find that joint.</p>
+</section>
+
+<section>
+  <h2>History</h2>
+  <div id="history"><span class="muted">Nothing yet.</span></div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const BONES = [['nose','eye_left'],['nose','eye_right'],['eye_left','ear_left'],['eye_right','ear_right'],
+  ['shoulder_left','shoulder_right'],['shoulder_left','elbow_left'],['elbow_left','wrist_left'],
+  ['shoulder_right','elbow_right'],['elbow_right','wrist_right'],['shoulder_left','hip_left'],
+  ['shoulder_right','hip_right'],['hip_left','hip_right'],['hip_left','knee_left'],['knee_left','ankle_left'],
+  ['hip_right','knee_right'],['knee_right','ankle_right']];
+const colour = name => name.includes('left') ? '#2563eb' : name.includes('right') ? '#ea580c' : '#16a34a';
+let jobs = [], selected = null, shown = null, hovered = null, drawnHistory = '';
+const inputs = {}, results = {};
+
+async function request(path, options = {}) {
+  const res = await fetch(path, {...options, headers: {'X-UI': '1', ...options.headers}});
+  if (!res.ok) throw new Error((await res.json()).error);
+  return res;
+}
+const inputUrl = id => inputs[id] ||= request(`/files/${id}/input.png`).then(r => r.blob()).then(b => URL.createObjectURL(b));
+const resultOf = id => results[id] ||= request(`/files/${id}/result.json`).then(r => r.json());
+function loadImage(src) { const img = new Image(); img.src = src; return img.decode().then(() => img); }
+
+// ---- input: drop anywhere, paste, or choose ----
+// The box holding everything that is not (nearly) white, plus a small margin.
+function contentBox(canvas) {
+  const {width: w, height: h} = canvas, p = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+  let left = w, top = h, right = -1, bottom = -1;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+    if (p[i] > 240 && p[i + 1] > 240 && p[i + 2] > 240) continue;
+    if (x < left) left = x;
+    if (x > right) right = x;
+    if (y < top) top = y;
+    bottom = y;
+  }
+  if (right < 0) return {x: 0, y: 0, width: w, height: h};  // blank picture
+  const margin = Math.ceil(0.04 * Math.max(right - left, bottom - top));
+  const x = Math.max(0, left - margin), y = Math.max(0, top - margin);
+  return {x, y, width: Math.min(w, right + 1 + margin) - x, height: Math.min(h, bottom + 1 + margin) - y};
+}
+
+async function toPng(file, trim) {
+  const svg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+  const url = URL.createObjectURL(svg ? new Blob([file], {type: 'image/svg+xml'}) : file);
+  try {
+    const img = await loadImage(url);
+    const w = img.naturalWidth || 1024, h = img.naturalHeight || 1024;
+    // read the picture large first, so a small character in a big page keeps its detail after trimming
+    const read = svg ? 2048 / Math.max(w, h) : Math.min(1, 4096 / Math.max(w, h));
+    const full = document.createElement('canvas');
+    full.width = Math.round(w * read); full.height = Math.round(h * read);
+    const g = full.getContext('2d', {willReadFrequently: true});
+    g.fillStyle = 'white'; g.fillRect(0, 0, full.width, full.height);
+    g.drawImage(img, 0, 0, full.width, full.height);
+    const box = trim ? contentBox(full) : {x: 0, y: 0, width: full.width, height: full.height};
+    const scale = Math.min(1, 1536 / Math.max(box.width, box.height));
+    const canvas = document.createElement('canvas');
+    const cw = Math.round(box.width * scale), ch = Math.round(box.height * scale);
+    // After trimming, pad to a square: the model scales the SHORT side to a fixed size,
+    // so a narrow picture would be processed as a much larger one.
+    canvas.width = trim ? Math.max(cw, ch) : cw; canvas.height = trim ? Math.max(cw, ch) : ch;
+    const out = canvas.getContext('2d');
+    out.fillStyle = 'white'; out.fillRect(0, 0, canvas.width, canvas.height);
+    out.drawImage(full, box.x, box.y, box.width, box.height, Math.floor((canvas.width - cw) / 2), Math.floor((canvas.height - ch) / 2), cw, ch);
+    const blob = await new Promise(done => canvas.toBlob(done, 'image/png'));
+    const kept = Math.round(100 * canvas.width * canvas.height / (scale * scale * full.width * full.height));
+    return {blob, note: `${canvas.width} × ${canvas.height}` + (trim ? ` · ${kept}% of the original area` : '')};
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// Adding pictures only shows them; Run sends them. A new paste, drop or choice replaces what is waiting.
+let staged = [], chosen = [], sending = false, adding = 0;
+function drawStaged() {
+  $('staged').replaceChildren(...staged.map(p => {
+    const figure = document.createElement('figure'), img = document.createElement('img'), cap = document.createElement('figcaption');
+    img.src = p.url; img.alt = p.name; cap.textContent = `${p.name} · ${p.note}`;
+    figure.append(img, cap);
+    return figure;
+  }));
+  $('run').disabled = sending || !staged.length;
+  $('run').textContent = sending ? 'Sending…' : staged.length > 1 ? `Run ${staged.length} pictures` : 'Run';
+  $('clear').hidden = sending || !staged.length;
+}
+function setStaged(pictures) {
+  staged.forEach(p => URL.revokeObjectURL(p.url));
+  staged = pictures;
+  drawStaged();
+}
+
+async function add(files) {
+  if (!files.length || sending) return;
+  chosen = files;
+  const turn = ++adding, pictures = [];
+  $('error').textContent = '';
+  setStaged([]);
+  for (const file of files) {
+    const name = file.name || 'pasted picture';
+    try {
+      const {blob, note} = await toPng(file, $('trim').checked);
+      pictures.push({name, blob, note, url: URL.createObjectURL(blob)});
+    } catch (e) { $('error').textContent += `${name}: could not read that picture\n`; }
+  }
+  if (turn === adding) setStaged(pictures);  // a newer paste or drop wins
+}
+
+$('clear').onclick = () => { chosen = []; setStaged([]); };
+$('trim').onchange = () => add(chosen);
+$('run').onclick = async () => {
+  if (sending || !staged.length) return;
+  sending = true; drawStaged();
+  $('error').textContent = '';
+  const device = $('device').value, failed = [];
+  for (const picture of staged) {
+    try {
+      const res = await request('/run', {method: 'POST', body: picture.blob,
+        headers: {'X-Filename': encodeURIComponent(picture.name), 'X-Device': device}});
+      selected = (await res.json()).id;
+      URL.revokeObjectURL(picture.url);
+      await poll();
+    } catch (e) { failed.push(picture); $('error').textContent += `${picture.name}: ${e.message}\n`; }
+  }
+  staged = failed; chosen = []; sending = false; drawStaged();
+};
+
+$('drop').onclick = () => $('file').click();
+$('file').onchange = e => { add([...e.target.files]); e.target.value = ''; };
+let depth = 0;  // dragenter/leave fire for every child element
+addEventListener('dragenter', e => { e.preventDefault(); depth++; document.body.classList.add('over'); });
+addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; document.body.classList.remove('over'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); depth = 0; document.body.classList.remove('over'); add([...e.dataTransfer.files]); });
+addEventListener('paste', e => {
+  const files = [...e.clipboardData.files].filter(f => f.type.startsWith('image/'));
+  if (files.length) { e.preventDefault(); add(files); }
+  else $('error').textContent = 'The clipboard holds no picture.';
+});
+
+// ---- view ----
+function draw() {
+  if (!shown) return;
+  const {img, result, mask} = shown, canvas = $('canvas');
+  canvas.width = img.width; canvas.height = img.height;
+  const g = canvas.getContext('2d');
+  g.drawImage(img, 0, 0);
+  if (!result) return;
+  if (mask && $('showMask').checked) g.drawImage(mask, 0, 0, img.width, img.height);
+  const unit = Math.max(img.width, img.height) / 500;
+  if ($('showBox').checked) {
+    const b = result.bbox;
+    g.strokeStyle = '#dc2626'; g.lineWidth = unit * 1.5;
+    g.strokeRect(b.x, b.y, b.width, b.height);
+  }
+  const at = Object.fromEntries(result.keypoints.map(k => [k.name, k]));
+  if ($('showSkeleton').checked) {
+    g.lineWidth = unit * 3; g.lineCap = 'round';
+    for (const [a, b] of BONES) {
+      g.strokeStyle = a.includes('left') && b.includes('right') ? '#16a34a' : colour(a + b);
+      g.beginPath(); g.moveTo(at[a].x, at[a].y); g.lineTo(at[b].x, at[b].y); g.stroke();
+    }
+  }
+  g.font = `${unit * 9}px system-ui`;
+  for (const k of result.keypoints) {
+    const big = k.name === hovered;
+    if (!$('showSkeleton').checked && !big) continue;
+    g.fillStyle = colour(k.name); g.strokeStyle = 'white'; g.lineWidth = unit;
+    g.beginPath(); g.arc(k.x, k.y, unit * (big ? 9 : 4), 0, 7); g.fill(); g.stroke();
+    if ($('showNames').checked || big) {
+      g.lineWidth = unit * 3; g.strokeText(k.name, k.x + unit * 6, k.y - unit * 4);
+      g.fillStyle = 'black'; g.fillText(k.name, k.x + unit * 6, k.y - unit * 4);
+    }
+  }
+}
+for (const id of ['showSkeleton', 'showBox', 'showMask', 'showNames']) $(id).onchange = draw;
+
+// the model's mask is grey: turn it into a see-through blue layer
+function tint(img) {
+  const c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  const data = g.getImageData(0, 0, c.width, c.height), p = data.data;
+  for (let i = 0; i < p.length; i += 4) { p[i + 3] = p[i] * 0.45; p[i] = 59; p[i + 1] = 130; p[i + 2] = 246; }
+  g.putImageData(data, 0, 0);
+  return c;
+}
+
+let showing = '';
+async function show() {
+  const job = jobs.find(j => j.id === selected);
+  $('view').hidden = !job;
+  if (!job) return;
+  $('title').textContent = job.filename;
+  const waited = Math.round(Date.now() / 1000 - job.started);
+  $('info').textContent = job.state === 'done'
+    ? `${job.hardware} · model time ${job.infer_seconds} s · total wait ${job.total_seconds} s · model load ${job.load_seconds} s`
+      + (job.peak_gpu_mib ? ` · GPU memory ${job.peak_gpu_mib} MiB` : '')
+    : job.state === 'running' ? `Running on ${job.device.toUpperCase()}… ${waited} s (includes starting the container)` : '';
+  $('runError').textContent = job.error || '';
+  $('stop').hidden = job.state !== 'running';
+  const done = job.state === 'done';
+  $('controls').hidden = $('points').hidden = $('legend').hidden = !done;
+  const key = job.id + job.state;
+  if (key === showing) return;
+  showing = key; shown = null; $('points').innerHTML = '';
+  const img = await loadImage(await inputUrl(job.id));
+  const result = done ? await resultOf(job.id) : null;
+  const mask = done ? tint(await loadImage('data:image/png;base64,' + result.mask_png)) : null;
+  if (showing !== key) return;  // another run was picked meanwhile
+  shown = {job, img, result, mask};
+  draw();
+  if (!done) return;
+  $('points').innerHTML = '<table><tr><th>joint</th><th>x</th><th>y</th></tr>'
+    + result.keypoints.map(k => `<tr data-n="${k.name}"><td style="color:${colour(k.name)}">${k.name}</td><td>${k.x}</td><td>${k.y}</td></tr>`).join('')
+    + '</table>';
+}
+$('points').onmouseover = e => { const n = e.target.closest('tr')?.dataset.n || null; if (n !== hovered) { hovered = n; draw(); } };
+$('points').onmouseleave = () => { hovered = null; draw(); };
+$('stop').onclick = async () => {
+  try { await request('/cancel', {method: 'POST', body: JSON.stringify({id: selected})}); }
+  catch (e) { $('runError').textContent = e.message; }
+  poll();
+};
+
+function save(name, url) { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }
+const stem = () => shown.job.filename.replace(/\.[^.]*$/, '');
+$('savePng').onclick = () => save(`${stem()}-pose.png`, $('canvas').toDataURL('image/png'));
+$('saveJson').onclick = () => {
+  const {mask_png, ...rest} = shown.result;
+  save(`${stem()}-pose.json`, URL.createObjectURL(new Blob([JSON.stringify(rest, null, 1)], {type: 'application/json'})));
+};
+
+function drawHistory() {
+  const key = JSON.stringify([selected, jobs.map(j => [j.id, j.state])]);
+  if (!jobs.length || key === drawnHistory) return;
+  drawnHistory = key;
+  $('history').replaceChildren(...jobs.map(job => {
+    const button = document.createElement('button'), img = document.createElement('img');
+    const name = document.createElement('span'), note = document.createElement('span');
+    button.className = job.id === selected ? 'on' : '';
+    img.alt = ''; inputUrl(job.id).then(u => img.src = u);
+    name.textContent = job.filename;
+    note.textContent = `${job.device.toUpperCase()} · ${job.state === 'done' ? job.infer_seconds + ' s' : job.state}`;
+    button.append(img, name, note);
+    button.onclick = () => { selected = job.id; drawnHistory = ''; drawHistory(); show(); };
+    return button;
+  }));
+}
+
+async function poll() {
+  try {
+    jobs = await (await request('/jobs')).json();
+    if (!selected && jobs.length) selected = jobs[0].id;
+    if ($('error').textContent.startsWith('Cannot reach')) $('error').textContent = '';
+    drawHistory(); await show();
+  } catch (e) { $('error').textContent = 'Cannot reach ui.py. Is it still running?'; }
+}
+poll();
+setInterval(poll, 1500);
+</script>

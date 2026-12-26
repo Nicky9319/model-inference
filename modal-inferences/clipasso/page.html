@@ -1,0 +1,557 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CLIPasso test bench</title>
+<style>
+  :root { color-scheme: light dark; --line: #8885; --accent: #3b82f6; }
+  body { font: 15px system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 24px; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  h1 { font-size: 22px; } h2 { font-size: 16px; margin-top: 0; }
+  #drop { border: 2px dashed var(--line); border-radius: 8px; padding: 28px; text-align: center; cursor: pointer; }
+  #drop.over { border-color: var(--accent); }
+  img.pic { width: 240px; height: 240px; background: white; border: 1px solid var(--line); border-radius: 6px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 16px; }
+  .card { width: 242px; }
+  .muted { opacity: .7; font-size: 13px; }
+  .error { color: #dc2626; white-space: pre-wrap; }
+  button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
+  button.go { background: var(--accent); color: white; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  label.chip { display: inline-block; margin-right: 12px; }
+  .flag { display: inline-block; margin: 0 14px 4px 0; font-size: 13px; white-space: nowrap; }
+  .flag::before { display: inline-block; width: 1.3em; font-weight: bold; }
+  .ok::before { content: '✓'; color: #16a34a; }
+  .busy::before { content: '●'; color: #f59e0b; }
+  .bad::before { content: '✕'; color: #dc2626; }
+  .wait::before { content: '○'; color: #888; }
+  pre { max-height: 220px; overflow: auto; font-size: 12px; background: #8881; padding: 8px; border-radius: 6px;
+        white-space: pre-wrap; }
+  .card pre { max-height: 130px; font-size: 10px; }
+  svg.chart { width: 100%; max-width: 520px; height: auto; font-size: 11px; fill: currentColor; }
+
+  nav button { border: 0; border-bottom: 3px solid transparent; background: none; color: inherit; border-radius: 0; }
+  nav button.on { border-bottom-color: var(--accent); font-weight: 600; }
+  :root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --grid: #e7e7e7; --ink2: #666; }
+  @media (prefers-color-scheme: dark) {
+    :root { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --grid: #303030; --ink2: #9c9c9c; }
+  }
+  .plot { position: relative; max-width: 720px; }
+  .plot svg { width: 100%; height: auto; font-size: 12px; fill: var(--ink2); display: block; }
+  .legend span { margin-right: 14px; font-size: 13px; white-space: nowrap; }
+  .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 5px; vertical-align: middle; }
+  .tip { position: absolute; top: 8px; pointer-events: none; background: Canvas; color: CanvasText; border: 1px solid var(--line);
+         border-radius: 6px; padding: 6px 9px; font-size: 12px; white-space: nowrap; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 12px; }
+  .tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+  .tile b { display: block; font-size: 22px; }
+  .replay { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .replay img { width: 100%; background: white; border: 1px solid var(--line); border-radius: 6px; }
+  table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--line); padding: 4px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  button:not(:disabled):active { transform: translateY(1px); filter: brightness(.85); }
+  button:not(:disabled):hover { filter: brightness(1.12); }
+  .spin::before { content: ''; display: inline-block; width: .8em; height: .8em; margin-right: 7px; vertical-align: -1px;
+                  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #drop.busy { opacity: .5; cursor: wait; }
+  .note { color: #16a34a; font-size: 14px; }
+</style>
+
+<h1>CLIPasso test bench</h1>
+<nav><button id="tabTest" class="on">Test</button><button id="tabReport">Report</button></nav>
+<p></p>
+
+<div id="report" hidden>
+  <section><h2>What was run</h2>
+    <p>Each sample picture was sketched with 4, 8, 16, 32, 64 and 128 strokes. A run stopped after 100 iterations
+    without a better loss (at most 2001). One run per setting, on a T4 GPU, on 2026-12-26.</p>
+    <div id="tiles" class="tiles"></div>
+  </section>
+  <section><h2>Minimum loss against number of strokes</h2>
+    <p class="muted">Lower means closer to the picture, as CLIP judges it. Hover for values.</p><div id="rLoss"></div></section>
+  <section><h2>Run time against number of strokes</h2>
+    <p class="muted">Seconds per run. Runs stop at different iteration counts, so this is not speed per iteration.</p><div id="rTime"></div></section>
+  <section><h2>How it updated</h2>
+    <p>Picture: <select id="rImage"></select></p>
+    <div id="rCurves"></div>
+    <p><button id="rPlay">Play</button> <input id="rSlider" type="range" min="0" step="10" value="0" style="width:50%">
+      <span id="rIter"></span></p>
+    <div id="rReplay" class="replay"></div>
+    <p class="muted">The six sketches at the same iteration. A run that has already stopped keeps its last sketch.</p>
+  </section>
+  <section><h2>All runs</h2><div id="rTable" style="overflow-x:auto"></div></section>
+</div>
+
+<div id="test">
+
+<section>
+  <h2>Status</h2>
+  <div id="flags"></div>
+  <details open><summary>Activity log</summary><pre id="events">Connecting…</pre></details>
+</section>
+
+<section>
+  <h2>Container logs (live)</h2>
+  <pre id="clogs">No container output yet. It appears when a run starts.</pre>
+</section>
+
+<section>
+  <h2>1. Your picture</h2>
+  <div id="drop">Drop a PNG, JPG, WEBP or SVG here, or click to choose, or paste with Ctrl+V</div>
+  <input id="file" type="file" accept=".png,.jpg,.jpeg,.webp,.svg,image/*" hidden>
+  <p id="upStatus" class="muted">Best results: one object, plain background.</p>
+  <img id="preview" class="pic" hidden alt="the PNG CLIPasso will read">
+</section>
+
+<section>
+  <h2>2. Settings</h2>
+  <p>Strokes: <span id="strokes"></span>
+    Other: <input id="custom" type="number" min="1" max="256" placeholder="129-256" style="width:6em"></p>
+  <p>Iterations:
+    <select id="iters">
+      <option value="auto">Auto (stop when it stops improving)</option>
+      <option value="100">100 (quick check)</option>
+      <option value="500" selected>500 (preview)</option>
+      <option value="1000">1000</option>
+      <option value="2001">2001 (full, upstream default)</option>
+    </select>
+  </p>
+  <p id="auto" hidden>
+    Stop after <input id="patience" type="number" value="20" min="10" max="1000" step="10" style="width:5em">
+    iterations without improvement, and at most
+    <input id="max" type="number" value="2001" min="10" max="2001" style="width:5em"> iterations.<br>
+    <span class="muted">The loss is noisy, so a small N can stop too early. On your knight run, 20 would have stopped
+    at iteration 80 (loss 0.171); 100 would have reached 0.145, the same as the full 500.</span>
+  </p>
+  <button id="go" class="go" disabled>Run on Modal</button>
+  <button id="all" disabled>Compare all stroke counts (auto)</button>
+  <span class="muted">Each stroke count is one paid GPU run.</span>
+  <p id="runNote" class="note" role="status"></p>
+  <p id="runError" class="error" role="alert"></p>
+</section>
+
+<section>
+  <h2>3. Sketches</h2>
+  <div id="results" class="grid"><span class="muted">Nothing yet.</span></div>
+</section>
+
+<section id="charts" hidden>
+  <h2>4. Loss (lower is closer to your picture)</h2>
+  <p class="muted">Updates while a run is going. Loss is checked every 10 iterations. Hover for values.</p>
+  <div id="curves"></div>
+  <div id="versus" hidden>
+    <h3>Minimum loss against number of strokes</h3><div id="vLoss"></div>
+    <h3>Run time in seconds against number of strokes</h3><div id="vTime"></div>
+  </div>
+</section>
+
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const STROKE_COUNTS = [4, 8, 16, 32, 64, 128];
+let current = null, polling = false, drawn = '', lastJobs = [];
+
+const OPTIONS = [4, 8, 16, 32, 40, 56, 64, 76, 90, 120, 128];
+for (const n of OPTIONS) {
+  $('strokes').insertAdjacentHTML('beforeend',
+    `<label class="chip"><input type="checkbox" value="${n}" ${n === 16 ? 'checked' : ''}> ${n}</label>`);
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {...options, headers: {'X-UI': '1', ...options.headers}});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+let uploading = false, submitting = false;
+const stopping = new Set();
+
+function buttons() {
+  $('go').disabled = $('all').disabled = !current || uploading || submitting;
+}
+
+function busy(element, on) {
+  element.classList.toggle('spin', on);
+}
+
+function showPicture(ready) {
+  current = ready.id;
+  $('preview').src = 'data:image/png;base64,' + ready.png;
+  $('preview').hidden = false;
+  $('upStatus').className = 'muted';
+  $('upStatus').textContent = (ready.converted_from_svg ? 'SVG converted to PNG. ' : '')
+    + 'This is exactly what CLIPasso will read (512 × 512).';
+}
+
+async function upload(file) {
+  if (!file || uploading) return;
+  uploading = true; current = null; buttons(); $('preview').hidden = true;
+  $('runNote').textContent = $('runError').textContent = '';
+  $('drop').classList.add('busy');
+  $('upStatus').className = 'muted'; busy($('upStatus'), true);
+  $('upStatus').textContent = `Converting ${file.name} on Modal… (can take a little while)`;
+  try {
+    const name = file.name.replace(/[^\x20-\x7e]/g, '_');
+    const ready = await api('/prepare', {method: 'POST', body: file, headers: {'X-Filename': name}});
+    showPicture(ready);
+    try { sessionStorage.setItem('picture', JSON.stringify(ready)); } catch {}
+  } catch (e) {
+    $('upStatus').className = 'error';
+    $('upStatus').textContent = e.message;
+  }
+  uploading = false; busy($('upStatus'), false); $('drop').classList.remove('busy'); buttons();
+}
+
+$('drop').onclick = () => uploading || $('file').click();
+$('file').onchange = e => { upload(e.target.files[0]); e.target.value = ''; };
+// a file dropped next to the box must not make the browser leave the page
+window.ondragover = e => e.preventDefault();
+window.ondrop = e => e.preventDefault();
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); upload(e.dataTransfer.files[0]); };
+
+$('iters').onchange = () => $('auto').hidden = $('iters').value !== 'auto';
+
+$('all').onclick = () => {
+  document.querySelectorAll('#strokes input').forEach(c => c.checked = true);
+  $('custom').value = '';
+  $('iters').value = 'auto'; $('auto').hidden = false;
+  $('go').click();
+};
+
+$('go').onclick = async () => {
+  if (submitting || !current) return;
+  $('runError').textContent = $('runNote').textContent = '';
+  const strokes = [...new Set([...document.querySelectorAll('#strokes input:checked')].map(c => +c.value))];
+  if ($('custom').value && !strokes.includes(+$('custom').value)) strokes.push(+$('custom').value);
+  if (!strokes.length) return $('runError').textContent = 'Tick at least one stroke count.';
+  if (strokes.length > 12) return $('runError').textContent = 'At most 12 stroke counts at a time.';
+  const auto = $('iters').value === 'auto';
+  const settings = {id: current, strokes, iters: +(auto ? $('max') : $('iters')).value,
+                    patience: auto ? +$('patience').value : 0};
+  // the same picture and settings already running would be a second paid run
+  const same = lastJobs.filter(j => j.state === 'running' && j.target === current + '.png' && j.iters === settings.iters
+    && j.patience === settings.patience && strokes.includes(j.strokes));
+  if (same.length === strokes.length) return $('runNote').textContent = 'These runs are already going; see Sketches below.';
+  submitting = true; buttons();
+  const label = $('go').textContent;
+  $('go').textContent = 'Sending…'; busy($('go'), true);
+  try {
+    await api('/run', {method: 'POST', body: JSON.stringify(settings)});
+    const sent = strokes.length - same.length;
+    $('runNote').textContent = `✓ ${sent} run${sent > 1 ? 's' : ''} sent to Modal. Progress is below.`;
+    while (polling) await new Promise(r => setTimeout(r, 200));
+    await poll();
+    $('results').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  } catch (e) { $('runError').textContent = e.message; }
+  submitting = false; $('go').textContent = label; busy($('go'), false); buttons();
+};
+
+const asImage = svg => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+
+const flag = (state, text) => `<span class="flag ${state}">${text}</span>`;
+
+function health(server, checks = {}) {
+  const tri = v => v === true ? 'ok' : v === false ? 'bad' : 'wait';
+  $('flags').innerHTML = flag(server ? 'ok' : 'bad', 'ui.py running')
+    + flag(server ? tri(checks.modal) : 'wait', 'Modal connection')
+    + flag(server ? tri(checks.upload) : 'wait', 'Picture converted');
+}
+
+function stages(job) {
+  const names = ['Sent to Modal', 'GPU started', 'Models loaded', 'Drawing', 'Saved'];
+  const stage = job.live?.stage || job.stage;
+  // index of the step being worked on
+  const now = job.state === 'done' ? 5 : stage === 'drawing' ? 3 : stage === 'loading' ? 2 : 1;
+  return names.map((name, i) => flag(
+    i < now ? 'ok' : i > now ? 'wait' : job.state === 'failed' ? 'bad' : 'busy', name)).join('');
+}
+
+function card(job) {
+  const div = document.createElement('div');
+  div.className = 'card';
+  div.dataset.name = job.name;
+  div.innerHTML = `<b></b><br><img class="pic" hidden alt="sketch"><div class="text"></div><div class="stages"></div>
+    <details hidden><summary class="muted">GPU log</summary><pre></pre></details>
+    <a hidden>Download SVG</a><button hidden>Stop</button>`;
+  div.querySelector('button').onclick = async e => {
+    const button = e.currentTarget;
+    stopping.add(job.name); button.disabled = true; button.textContent = 'Stopping…';
+    try {
+      await api('/cancel', {method: 'POST', body: JSON.stringify({name: job.name})});
+      await poll();
+    } catch (error) {
+      stopping.delete(job.name); button.disabled = false; button.textContent = 'Stop';
+      $('runError').textContent = 'Could not stop: ' + error.message;
+    }
+  };
+  return div;
+}
+
+function update(div, job) {
+  const find = q => div.querySelector(q);
+  const svg = job.svg || job.live?.svg;
+  let note = 'Starting a GPU…';
+  if (job.live?.iter !== undefined) note = `Iteration ${job.live.iter} of ${job.live.of} · ${job.live.gpu_mib} MiB`;
+  else if (job.live?.stage === 'loading') note = 'Loading models…';
+  if (job.result) note = `best loss ${job.result.best_loss.toFixed(4)} · ${Math.round(job.result.seconds)} s · `
+    + `${job.result.iterations_run} iterations · ${job.result.peak_gpu_mib} MiB`
+    + (job.patience ? ` · auto, N=${job.patience}` : '');
+  find('b').textContent = `${job.strokes} strokes`;
+  const img = find('img');
+  img.hidden = !svg;
+  if (svg && img.src !== asImage(svg)) img.src = asImage(svg);
+  find('.text').className = 'text ' + (job.state === 'failed' ? 'error' : 'muted');
+  find('.text').textContent = job.state === 'failed' ? job.error : note;
+  find('.stages').innerHTML = stages(job);
+  find('details').hidden = !job.live?.log;
+  if (job.live?.log) find('pre').textContent = job.live.log.join('\n');
+  find('a').hidden = !(job.state === 'done' && job.svg);
+  if (!find('a').hidden) { find('a').href = asImage(job.svg); find('a').download = job.name + '.svg'; }
+  find('button').hidden = job.state !== 'running';
+  find('button').disabled = stopping.has(job.name);
+}
+
+function draw(jobs) {
+  const shown = jobs.filter(j => j.target === jobs.at(-1)?.target);
+  shown.sort((a, b) => a.iters - b.iters || a.strokes - b.strokes);
+  if (jobs.length) {
+    const box = $('results'), have = new Map([...box.querySelectorAll('.card')].map(c => [c.dataset.name, c]));
+    box.querySelector(':scope > span')?.remove();
+    shown.forEach((job, i) => {
+      const div = have.get(job.name) || card(job);
+      have.delete(job.name);
+      update(div, job);
+      if (box.children[i] !== div) box.insertBefore(div, box.children[i] || null);
+    });
+    have.forEach(div => div.remove());
+  }
+
+  // one loss curve per stroke count: live while running, final when done
+  const curves = shown.map(j => ({job: j, loss: j.result?.loss_curve || j.live?.curve || []}))
+    .filter(c => c.loss.length > 1);
+  $('charts').hidden = !curves.length;
+  // up to 6 curves get distinct colours; more are an ordered ramp of one hue, darker to lighter with more strokes
+  const order = [...new Set(curves.map(c => c.job.strokes))].sort((a, b) => a - b);
+  const color = n => order.length <= 6 ? `var(--s${order.indexOf(n) + 1})`
+    : `hsl(212 80% ${38 + 44 * order.indexOf(n) / (order.length - 1)}%)`;
+  if (curves.length) lineChart($('curves'), curves.map(({job, loss}) => ({
+    name: `${job.strokes} strokes`, color: color(job.strokes), points: loss.map((y, k) => [k * 10, y])})),
+    {xName: 'iteration'});
+
+  const done = shown.filter(j => j.result);
+  $('versus').hidden = new Set(done.map(j => j.strokes)).size < 2;
+  if ($('versus').hidden) return;
+  const byStrokes = key => [{name: key === 'seconds' ? 'seconds' : 'min loss', color: 'var(--s1)',
+    points: done.map(j => [j.strokes, j.result[key]]).sort((a, b) => a[0] - b[0])}];
+  const options = {xName: 'strokes', log: true, xTicks: [...new Set(done.map(j => j.strokes))]};
+  lineChart($('vLoss'), byStrokes('best_loss'), options);
+  lineChart($('vTime'), byStrokes('seconds'), {...options, digits: 0});
+}
+
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    const {checks, events, jobs} = await api('/status');
+    health(true, checks);
+    lastJobs = jobs;
+    const text = events.slice().reverse().join('\n') || 'Nothing yet.';  // newest first
+    if ($('events').textContent !== text) $('events').textContent = text;  // keeps the scroll position
+    const state = JSON.stringify(jobs);
+    if (state !== drawn) { drawn = state; draw(jobs); }
+  } catch (e) {
+    health(false);
+    $('events').textContent = 'Lost contact with ui.py: ' + e.message;
+  }
+  polling = false;
+}
+setInterval(poll, 4000);
+setInterval(async () => {
+  if ($('test').hidden) return;
+  try {
+    const lines = await api('/logs'), box = $('clogs'), text = lines.join('\n');
+    if (!lines.length || box.textContent === text) return;
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 30;  // don't yank a reader who scrolled up
+    box.textContent = text;
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  } catch {}
+}, 2000);
+
+// ---- Report tab ----
+const nameOf = image => image.replace(/\.\w+$/, '');
+let report = null, frames = {}, timer = null;
+
+// Line chart with legend, end labels and a hover crosshair. series: [{name, color, points: [[x, y]]}]
+function lineChart(box, series, {xName, log = false, digits = 3, xTicks}) {
+  const W = 720, H = 320, L = 52, R = 84, T = 10, B = 38;
+  const xs = series.flatMap(s => s.points.map(p => p[0])), ys = series.flatMap(s => s.points.map(p => p[1]));
+  const f = x => log ? Math.log2(x) : x;
+  const x0 = f(Math.min(...xs)), x1 = f(Math.max(...xs));
+  const pad = (Math.max(...ys) - Math.min(...ys)) * 0.06 || 1, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
+  const X = x => L + (W - L - R) * (f(x) - x0) / (x1 - x0 || 1), Y = y => T + (H - T - B) * (y1 - y) / (y1 - y0);
+  let svg = '';
+  for (let i = 0; i <= 4; i++) {
+    const v = y0 + (y1 - y0) * i / 4;
+    svg += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/>`
+      + `<text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${v.toFixed(digits)}</text>`;
+  }
+  const ticks = xTicks || [0, 1, 2, 3, 4].map(i => Math.round(Math.max(...xs) * i / 4 / 10) * 10);
+  svg += ticks.map(t => `<text x="${X(t)}" y="${H - 20}" text-anchor="middle">${t}</text>`).join('')
+    + `<text x="${(L + W - R) / 2}" y="${H - 3}" text-anchor="middle">${xName}</text>`;
+  // end labels, pushed apart so they do not overlap
+  const ends = series.map(s => ({s, y: Y(s.points.at(-1)[1])})).sort((a, b) => a.y - b.y);
+  ends.forEach((e, i) => { if (i) e.y = Math.max(e.y, ends[i - 1].y + 13); });
+  for (const {s, y} of ends) svg += `<text x="${X(s.points.at(-1)[0]) + 8}" y="${y + 4}">${s.name}</text>`;
+  for (const s of series) {
+    svg += `<polyline fill="none" stroke="${s.color}" stroke-width="2" points="${s.points.map(p => X(p[0]) + ',' + Y(p[1])).join(' ')}"/>`;
+    if (s.points.length < 12) svg += s.points.map(p => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="4" fill="${s.color}"/>`).join('');
+  }
+  svg += `<line class="cross" y1="${T}" y2="${H - B}" stroke="var(--ink2)" visibility="hidden"/>`;
+  box.innerHTML = `<div class="legend">${series.map(s => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join('')}</div>`
+    + `<div class="plot"><svg viewBox="0 0 ${W} ${H}">${svg}</svg><div class="tip" hidden></div></div>`;
+  const el = box.querySelector('svg'), tip = box.querySelector('.tip'), cross = box.querySelector('.cross');
+  const all = [...new Set(xs)].sort((a, b) => a - b);
+  el.onpointermove = e => {
+    const px = (e.clientX - el.getBoundingClientRect().left) * W / el.getBoundingClientRect().width;
+    const x = all.reduce((best, v) => Math.abs(X(v) - px) < Math.abs(X(best) - px) ? v : best);
+    cross.setAttribute('x1', X(x)); cross.setAttribute('x2', X(x)); cross.setAttribute('visibility', 'visible');
+    tip.innerHTML = `<b>${x} ${xName}</b><br>` + series.flatMap(s => {
+      const p = s.points.find(q => q[0] === x);
+      return p ? [`<span style="color:${s.color}">●</span> ${s.name}: ${p[1].toFixed(digits)}`] : [];
+    }).join('<br>');
+    tip.hidden = false;
+    const at = X(x) / W * el.clientWidth;
+    tip.style.left = (at > el.clientWidth / 2 ? at - tip.offsetWidth - 10 : at + 10) + 'px';
+  };
+  const move = el.onpointermove;
+  el.onpointermove = e => { box.pointer = {clientX: e.clientX}; move(e); };
+  el.onpointerleave = () => { box.pointer = null; tip.hidden = true; cross.setAttribute('visibility', 'hidden'); };
+  if (box.pointer) move(box.pointer);
+}
+
+function drawStep() {
+  const at = +$('rSlider').value, image = $('rImage').value;
+  $('rIter').textContent = `iteration ${at}`;
+  for (const fig of $('rReplay').children) {
+    const run = report.find(r => r.image === image && r.strokes === +fig.dataset.strokes);
+    const list = frames[run.name];
+    if (!list) continue;
+    const frame = list.filter(f => f[0] <= at).at(-1) || list[0];
+    fig.querySelector('img').src = asImage(frame[1]);
+    fig.querySelector('figcaption').textContent = `${run.strokes} strokes · loss ${run.loss_curve[frame[0] / 10]?.toFixed(3)}`
+      + (at >= list.at(-1)[0] ? ` · stopped at ${run.iterations_run}` : '');
+  }
+}
+
+async function showImage() {
+  clearInterval(timer); timer = null; $('rPlay').textContent = 'Play';
+  const image = $('rImage').value, mine = report.filter(r => r.image === image).sort((a, b) => a.strokes - b.strokes);
+  lineChart($('rCurves'), mine.map((r, i) => ({name: `${r.strokes} strokes`, color: `var(--s${i + 1})`,
+    points: r.loss_curve.map((y, k) => [k * 10, y])})), {xName: 'iteration'});
+  $('rReplay').innerHTML = mine.map(r =>
+    `<figure data-strokes="${r.strokes}" style="margin:0"><img alt="${r.strokes} stroke sketch"><figcaption class="muted">loading…</figcaption></figure>`).join('');
+  await Promise.all(mine.map(async r => frames[r.name] ||= await api('/frames/' + r.name)));
+  if ($('rImage').value !== image) return;
+  $('rSlider').max = Math.max(...mine.map(r => frames[r.name].at(-1)[0]));
+  $('rSlider').value = $('rSlider').max;
+  drawStep();
+}
+
+async function loadReport() {
+  report = await api('/report');
+  if (!report.length) {
+    $('tiles').textContent = 'No sweep results here yet. Run fetch_report.py.';
+    report = null;
+    return;
+  }
+  const images = [...new Set(report.map(r => r.image))].sort();
+  const series = key => images.map((image, i) => ({name: nameOf(image), color: `var(--s${i + 1})`,
+    points: STROKE_COUNTS.flatMap(n => report.filter(r => r.image === image && r.strokes === n).map(r => [n, r[key]]))}));
+  const minutes = report.reduce((sum, r) => sum + r.seconds, 0) / 60;
+  const tile = (value, label) => `<div class="tile"><b>${value}</b>${label}</div>`;
+  $('tiles').innerHTML = tile(report.length, 'runs') + tile(minutes.toFixed(1), 'GPU-minutes')
+    + tile((Math.max(...report.map(r => r.peak_gpu_mib)) / 1024).toFixed(2) + ' GB', 'peak GPU memory')
+    + images.map(image => {
+      const best = report.filter(r => r.image === image).reduce((a, b) => b.best_loss < a.best_loss ? b : a);
+      return tile(`${best.strokes} strokes`, `lowest for ${nameOf(image)} (${best.best_loss.toFixed(3)})`);
+    }).join('');
+  lineChart($('rLoss'), series('best_loss'), {xName: 'strokes', log: true, xTicks: STROKE_COUNTS});
+  lineChart($('rTime'), series('seconds'), {xName: 'strokes', log: true, xTicks: STROKE_COUNTS, digits: 0});
+  $('rImage').innerHTML = images.map(i => `<option value="${i}">${nameOf(i)}</option>`).join('');
+  const rows = [...report].sort((a, b) => a.image.localeCompare(b.image) || a.strokes - b.strokes);
+  $('rTable').innerHTML = '<table><tr><th>picture</th><th>strokes</th><th>min loss</th><th>iterations</th><th>seconds</th>'
+    + '<th>s / iteration</th><th>GPU MiB</th></tr>' + rows.map(r => `<tr><td>${nameOf(r.image)}</td><td>${r.strokes}</td>`
+    + `<td>${r.best_loss.toFixed(4)}</td><td>${r.iterations_run}</td><td>${r.seconds.toFixed(0)}</td>`
+    + `<td>${(r.seconds / r.iterations_run).toFixed(3)}</td><td>${r.peak_gpu_mib}</td></tr>`).join('') + '</table>';
+  await showImage();
+}
+
+function tab(name) {
+  $('report').hidden = name !== 'report'; $('test').hidden = name !== 'test';
+  $('tabReport').classList.toggle('on', name === 'report'); $('tabTest').classList.toggle('on', name === 'test');
+  history.replaceState(null, '', name === 'report' ? '#report' : '/');
+  if (name === 'report' && !report) loadReport().catch(e => $('tiles').textContent = 'Could not load: ' + e.message);
+}
+$('tabTest').onclick = () => tab('test');
+$('tabReport').onclick = () => tab('report');
+$('rImage').onchange = showImage;
+$('rSlider').oninput = drawStep;
+$('rPlay').onclick = () => {
+  if (timer) { clearInterval(timer); timer = null; $('rPlay').textContent = 'Play'; return; }
+  const slider = $('rSlider');
+  if (+slider.value >= +slider.max) slider.value = 0;
+  $('rPlay').textContent = 'Pause';
+  timer = setInterval(() => {
+    slider.value = +slider.value + 10;
+    drawStep();
+    if (+slider.value >= +slider.max) { clearInterval(timer); timer = null; $('rPlay').textContent = 'Play'; }
+  }, 120);
+};
+if (location.hash === '#report') tab('report');
+try { const saved = sessionStorage.getItem('picture'); if (saved) showPicture(JSON.parse(saved)); } catch {}
+buttons();
+poll();
+
+// Paste from the clipboard: a copied image, or copied SVG code.
+function clipboardPicture(data) {
+  const image = [...data.files].find(f => f.type.startsWith('image/'));
+  if (image) return image;
+  const text = data.getData('image/svg+xml') || data.getData('text/plain');
+  return /^\s*(<\?xml[\s\S]*?)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[\s\S]*?>\s*)?<svg[\s>]/i.test(text)
+    ? new File([text], 'pasted.svg', {type: 'image/svg+xml'}) : null;
+}
+function pasteNote(text) {
+  let note = document.getElementById('pasteNote');
+  if (!note) {
+    note = Object.assign(document.createElement('div'), {id: 'pasteNote'});
+    note.style.cssText = 'position:fixed;right:16px;bottom:16px;padding:10px 14px;border-radius:8px;background:#222;color:#fff;border:1px solid #666;z-index:99';
+    document.body.append(note);
+  }
+  note.textContent = text; note.hidden = false;
+  clearTimeout(note.timer); note.timer = setTimeout(() => note.hidden = true, 3500);
+}
+// a drop that misses the box must not make the browser leave the page
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => e.preventDefault());
+addEventListener('paste', e => {
+  const file = clipboardPicture(e.clipboardData);
+  if (!file) {
+    if (!e.target.closest?.('input, textarea')) pasteNote('No picture in the clipboard. Copy an image or SVG code, or drag the file in.');
+    return;
+  }
+  e.preventDefault();
+  pasteInto(file);
+});
+
+function pasteInto(file) {
+  if (!$('drop').offsetParent) return pasteNote('Switch to the Test tab to paste a picture.');
+  if (uploading) return pasteNote('Still busy with the last picture. Paste again in a moment.');
+  pasteNote('Pasted ✓');
+  upload(file);
+}
+</script>

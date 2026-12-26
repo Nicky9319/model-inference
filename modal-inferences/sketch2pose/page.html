@@ -1,0 +1,496 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sketch2Pose test bench</title>
+<style>
+  :root { color-scheme: light dark; --line: #8885; --accent: #3b82f6; }
+  body { font: 15px system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 24px; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  h1 { font-size: 22px; } h2 { font-size: 16px; margin-top: 0; } h3 { font-size: 14px; margin-bottom: 4px; }
+  #drop { border: 2px dashed var(--line); border-radius: 8px; padding: 24px; text-align: center; cursor: pointer; }
+  #drop.over { border-color: var(--accent); }
+  img { background: white; border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+  #preview:not([hidden]) { max-width: 240px; max-height: 240px; display: block; margin: 8px 0; }
+  .muted { opacity: .7; font-size: 13px; }
+  .error { color: #dc2626; white-space: pre-wrap; }
+  button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
+  button.go { background: var(--accent); color: white; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .flag { display: inline-block; margin: 0 14px 4px 0; font-size: 13px; white-space: nowrap; }
+  .flag::before { display: inline-block; width: 1.3em; font-weight: bold; }
+  .ok::before { content: '✓'; color: #16a34a; }
+  .busy::before { content: '●'; color: #f59e0b; }
+  .bad::before { content: '✕'; color: #dc2626; }
+  .wait::before { content: '○'; color: #888; }
+  pre { max-height: 180px; overflow: auto; font-size: 11px; background: #8881; padding: 8px; border-radius: 6px;
+        white-space: pre-wrap; }
+  .pair { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; align-items: start; }
+  .trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  figure { margin: 0; } figcaption { font-size: 13px; opacity: .75; }
+  figure img { width: 100%; }
+  .history { display: flex; flex-wrap: wrap; gap: 8px; }
+  .history button { display: flex; gap: 8px; align-items: center; text-align: left; font-size: 12px; background: none; color: inherit; }
+  .history button.on { border-color: var(--accent); border-width: 2px; }
+  .history img { width: 44px; height: 44px; object-fit: contain; }
+  .files a { display: inline-block; margin: 0 12px 4px 0; font-size: 13px; cursor: pointer; color: var(--accent); }
+  .files a.busy-link { opacity: .5; cursor: progress; }
+  nav button { border: 0; border-bottom: 3px solid transparent; background: none; color: inherit; border-radius: 0; }
+  nav button.on { border-bottom-color: var(--accent); font-weight: 600; }
+  #clog { max-height: 260px; height: 260px; white-space: pre; }
+  :root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; }
+  @media (prefers-color-scheme: dark) { :root { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; } }
+  .legend span { margin-right: 14px; font-size: 13px; white-space: nowrap; }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; }
+  .bar { display: grid; grid-template-columns: 170px 1fr; gap: 10px; align-items: center; margin: 8px 0; font-size: 13px; }
+  .track { display: flex; gap: 2px; align-items: center; }
+  .track i { height: 18px; flex: none; }
+  .track i:last-of-type { border-radius: 0 4px 4px 0; }
+  .track span { margin-left: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 12px; }
+  .tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 13px; }
+  .tile b { display: block; font-size: 22px; }
+  table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--line); padding: 4px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  @media (max-width: 700px) { .pair, .trio { grid-template-columns: 1fr; } }
+</style>
+
+<h1>Sketch2Pose test bench</h1>
+<p class="muted">One character sketch in, a posed 3D body (SMPL-X) out. Testing only: SMPL-X is licensed for non-commercial use.</p>
+
+<nav><button id="tabTest" class="on">Test</button><button id="tabReport">Report</button></nav>
+<p></p>
+
+<div id="report" hidden>
+  <section><h2>Verdict</h2>
+    <p><b>It runs on the GPU. The pose is usually close; which way the body faces cannot be trusted.</b></p>
+    <p>One line drawing does not fix depth. On the front view of our test character the body fits the 2D lines but
+    <b>faces backwards</b>, on the GPU and in the earlier CPU run. Check the facing direction of every result.</p>
+    <div id="tiles" class="tiles"></div>
+  </section>
+  <section><h2>Time per run (seconds)</h2>
+    <p class="muted">"Everything else" is total minus fitting: waiting for a GPU, container start-up and file transfer.
+    These were not measured separately. Hover a bar for its value.</p><div id="cTime"></div></section>
+  <section><h2>Fitting time by stage (seconds)</h2>
+    <p class="muted">From the times upstream wrote each stage picture.</p><div id="cStage"></div></section>
+  <section><h2>Peak GPU memory per run (GiB)</h2><div id="cMem"></div></section>
+  <section><h2>Input and result</h2><div id="rRuns"></div></section>
+  <section><h2>All runs</h2><div id="rTable" style="overflow-x:auto"></div></section>
+  <section><h2>Also checked</h2>
+    <ul>
+      <li>SVG upload is converted to PNG in the page before it is sent.</li>
+      <li>Stopping a run that was still waiting for a GPU.</li>
+      <li>Requests without the X-UI header or with another Host are refused; so are paths outside results/.</li>
+      <li>Earlier CPU run of the front view (cpu/results): also backwards, and it only
+        reached the second fitting stage.</li>
+    </ul>
+  </section>
+</div>
+
+<div id="test">
+<section>
+  <h2>Status</h2>
+  <div id="flags"></div>
+  <details open><summary>Activity log</summary><pre id="events">Connecting…</pre></details>
+</section>
+
+<section>
+  <h2>1. Your sketch</h2>
+  <div id="drop">Drop a PNG, JPG, WEBP or SVG here, or click to choose, or paste with Ctrl+V</div>
+  <input id="file" type="file" accept=".png,.jpg,.jpeg,.webp,.svg,image/*" hidden>
+  <p id="upStatus" class="muted">One full-body character on a plain background.</p>
+  <img id="preview" hidden alt="the PNG the model will read">
+  <p><label><input type="checkbox" id="poseOnly"> <b>Pose only</b>: joints and a rough first 3D body, skips the slow fitting</label></p>
+  <button id="go" class="go" disabled>Run on Modal GPU</button>
+  <span class="muted">Each run is paid: a full one takes about 4 to 9 minutes on an L4.</span>
+  <p id="runError" class="error"></p>
+</section>
+
+<section>
+  <h2>2. History</h2>
+  <div id="history" class="history"><span class="muted">Nothing yet.</span></div>
+</section>
+
+<section>
+  <h2>Container logs</h2>
+  <p id="clogNote" class="muted">Live from Modal while a model runs.</p>
+  <pre id="clog">No log lines yet.</pre>
+</section>
+
+<section id="run" hidden></section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const STAGES = [['spin', 'First guess (SPIN)'], ['eft', 'Fit to 2D pose'], ['dc', 'Depth and contact fit'], ['us', 'Final result']];
+let ready = null, selected = null, jobs = [], polling = false, drawnRun = '', drawnHistory = '', drawnReport = '';
+let sending = false, converting = false;
+const cancelling = new Set(), downloading = new Set();  // buttons already pressed; a redraw must not re-arm them
+const urls = {};  // file path -> object URL; files need the X-UI header, so <img src> cannot fetch them itself
+
+async function request(path, options = {}) {
+  const res = await fetch(path, {...options, headers: {'X-UI': '1', ...options.headers}});
+  if (!res.ok) throw new Error((await res.json()).error);
+  return res;
+}
+const blobUrl = path => urls[path] ||= request(path).then(r => r.blob()).then(b => URL.createObjectURL(b))
+  .catch(e => { delete urls[path]; throw e; });
+
+function updateGo() {
+  const running = ready?.run && jobs.some(j => j.id === ready.run && ['running', 'fetching'].includes(j.state));
+  $('go').disabled = !ready || converting || sending || !!running;
+  $('go').textContent = sending ? 'Sending to Modal…' : running ? 'Started ✓ running now' : 'Run on Modal GPU';
+}
+
+// Box around everything that differs from the background (the top-left pixel), plus an 8% margin.
+function drawingBox(context, width, height) {
+  const px = context.getImageData(0, 0, width, height).data;
+  let left = width, top = height, right = -1, bottom = -1;
+  for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i += 4) {
+    if (Math.abs(px[i] - px[0]) + Math.abs(px[i + 1] - px[1]) + Math.abs(px[i + 2] - px[2]) <= 40) continue;
+    left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+  }
+  if (right < 0) return [0, 0, width, height];  // one flat colour
+  const margin = Math.round(.08 * Math.max(right - left, bottom - top));
+  const x = Math.max(0, left - margin), y = Math.max(0, top - margin);
+  return [x, y, Math.min(width, right + 1 + margin) - x, Math.min(height, bottom + 1 + margin) - y];
+}
+
+async function upload(file) {
+  if (!file || converting || sending) return;
+  converting = true; ready = null; updateGo(); $('preview').hidden = true;
+  $('runError').textContent = '';
+  $('upStatus').className = 'muted';
+  $('upStatus').textContent = 'Reading your picture…';
+  const source = URL.createObjectURL(file.name.toLowerCase().endsWith('.svg') ? new Blob([file], {type: 'image/svg+xml'}) : file);
+  try {
+    const img = new Image();
+    img.src = source;
+    await img.decode();
+    const vector = file.name.toLowerCase().endsWith('.svg') || file.type === 'image/svg+xml';
+    const [w, h] = [img.naturalWidth || 1024, img.naturalHeight || 1024];
+    // Draw the whole picture once, then keep only the character: the model misreads a small figure in empty space.
+    const fit = vector ? 2048 / Math.max(w, h) : Math.min(1, 4096 / Math.max(w, h));
+    const full = document.createElement('canvas');
+    full.width = Math.round(w * fit); full.height = Math.round(h * fit);
+    const f = full.getContext('2d', {willReadFrequently: true});
+    f.fillStyle = 'white'; f.fillRect(0, 0, full.width, full.height);
+    f.drawImage(img, 0, 0, full.width, full.height);
+    const [x, y, cw, ch] = drawingBox(f, full.width, full.height);
+    const scale = Math.min(1536 / Math.max(cw, ch), Math.max(1, 1024 / Math.max(cw, ch)));  // long side 1024 to 1536
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(cw * scale); canvas.height = Math.round(ch * scale);
+    const g = canvas.getContext('2d');
+    g.drawImage(full, x, y, cw, ch, 0, 0, canvas.width, canvas.height);
+    const cropped = cw < full.width * .98 || ch < full.height * .98;
+    const blob = await new Promise(done => canvas.toBlob(done, 'image/png'));
+    ready = {blob, name: file.name.replace(/[^\x20-\x7e]/g, '_')};
+    $('preview').src = canvas.toDataURL('image/png');
+    $('preview').hidden = false;
+    $('upStatus').textContent = (vector ? 'SVG converted to PNG. ' : '')
+      + (cropped ? 'Empty space cropped off. ' : '')
+      + `This is exactly what the model will read (${canvas.width} × ${canvas.height}).`;
+  } catch (e) {
+    $('upStatus').className = 'error';
+    $('upStatus').textContent = 'Could not read that picture.';
+  }
+  URL.revokeObjectURL(source);
+  converting = false; updateGo();
+  health(true);
+}
+
+$('drop').onclick = () => $('file').click();
+$('file').onchange = e => { upload(e.target.files[0]); e.target.value = ''; };
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); upload(e.dataTransfer.files[0]); };
+
+$('go').onclick = async () => {
+  if (sending || !ready) return;
+  const picture = ready, poseOnly = $('poseOnly').checked;
+  sending = true; updateGo(); $('runError').textContent = '';
+  try {
+    const res = await request('/run', {method: 'POST', body: picture.blob, headers: {'X-Filename': picture.name, 'X-Pose-Only': poseOnly ? '1' : '0'}});
+    selected = picture.run = (await res.json()).id;
+    jobs.unshift({id: picture.run, state: 'running', filename: picture.name, pose_only: poseOnly, started: Date.now() / 1000});
+    render();
+  } catch (e) { $('runError').textContent = e.message; }
+  sending = false; updateGo();
+  poll();
+};
+
+const flag = (state, text) => `<span class="flag ${state}">${text}</span>`;
+let checks = {};
+function health(server) {
+  const tri = v => v === true ? 'ok' : v === false ? 'bad' : 'wait';
+  $('flags').innerHTML = flag(server ? 'ok' : 'bad', 'ui.py running')
+    + flag(server ? tri(checks.modal) : 'wait', 'Modal connection') + flag(ready ? 'ok' : 'wait', 'Picture ready');
+}
+
+function stages(job) {
+  const wanted = job.pose_only ? STAGES.slice(0, 1) : STAGES;
+  const names = ['Sent to Modal', 'GPU started', ...wanted.map(s => s[1]), 'Downloaded'];
+  if (job.state === 'done') return names.map(n => flag('ok', n)).join('');
+  const has = stage => job.live ? job.live.done.includes(stage) : (job.files || []).some(f => f.path === `sketch/${stage}.png`);
+  let now = 1;  // index of the step being worked on
+  if (job.live || (job.files || []).length > 1) now = 2 + wanted.filter(s => has(s[0])).length;
+  if (job.state === 'fetching') now = names.length - 1;
+  return names.map((n, i) => flag(i < now ? 'ok' : i > now ? 'wait' : job.state === 'failed' ? 'bad' : 'busy', n)).join('');
+}
+
+function drawHistory() {
+  const key = JSON.stringify([selected, jobs.map(j => [j.id, j.state])]);
+  if (!jobs.length || key === drawnHistory) return;
+  drawnHistory = key;
+  $('history').replaceChildren(...jobs.map(job => {
+    const button = document.createElement('button');
+    button.className = job.id === selected ? 'on' : '';
+    const img = document.createElement('img'), text = document.createElement('span');
+    img.alt = ''; blobUrl(`/files/${job.id}/sketch.png`).then(u => img.src = u);
+    const when = new Date(job.started * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+    const note = (job.pose_only ? 'pose only · ' : '') + (job.state === 'done' ? `${Math.round(job.seconds)} s` : job.state);
+    text.textContent = `${job.filename} · ${when} · ${note}`;
+    button.append(img, text);
+    button.onclick = () => { selected = job.id; render(); };
+    return button;
+  }));
+}
+
+function figure(job, path, caption) {
+  const fig = document.createElement('figure');
+  const img = document.createElement('img'), cap = document.createElement('figcaption');
+  img.alt = caption; cap.textContent = caption;
+  blobUrl(`/files/${job.id}/${path}`).then(u => img.src = u);
+  fig.append(img, cap);
+  return fig;
+}
+
+function group(box, title, className, job, items, note) {
+  const have = items.filter(([path]) => (job.files || []).some(f => f.path === path));
+  if (!have.length) return;
+  box.insertAdjacentHTML('beforeend', `<h3>${title}</h3>` + (note ? `<p class="muted">${note}</p>` : ''));
+  const div = document.createElement('div');
+  div.className = className;
+  div.append(...have.map(([path, caption]) => figure(job, path, caption)));
+  box.append(div);
+}
+
+async function download(path, name, a) {
+  if (downloading.has(path)) return;
+  downloading.add(path);
+  const text = a.textContent;
+  a.className = 'busy-link'; a.textContent = `Preparing ${text}…`;
+  try {
+    const link = document.createElement('a');
+    link.href = await blobUrl(path); link.download = name; link.click();
+    a.textContent = `${text} ✓ saved`;
+  } catch (e) { a.textContent = `${text}: ${e.message}`; }
+  setTimeout(() => { downloading.delete(path); a.className = ''; a.textContent = text; }, 2000);
+}
+
+function drawRun() {
+  const job = jobs.find(j => j.id === selected), box = $('run');
+  box.hidden = !job;
+  if (!job) return;
+  // rebuild only when something structural changes, so buttons stay put while the numbers update
+  const key = JSON.stringify([job.id, job.state, job.error, job.live?.done, job.files?.length]);
+  if (key === drawnRun) return describe(job);
+  drawnRun = key;
+  box.innerHTML = '<h2></h2><div></div><p class="summary muted"></p>';
+  box.querySelector('h2').textContent = `3. ${job.filename}`;
+  box.querySelector('div').innerHTML = stages(job);
+  describe(job);
+  if (job.error) box.insertAdjacentHTML('beforeend', '<p class="error"></p>'), box.querySelector('.error').textContent = job.error;
+  if (job.state === 'running') {
+    const stop = document.createElement('button');
+    const pressed = () => { stop.disabled = cancelling.has(job.id); stop.textContent = stop.disabled ? 'Stopping…' : 'Stop this run'; };
+    pressed();
+    stop.onclick = async () => {
+      if (cancelling.has(job.id)) return;
+      cancelling.add(job.id); pressed();
+      try { await request('/cancel', {method: 'POST', body: JSON.stringify({id: job.id})}); }
+      catch (e) { cancelling.delete(job.id); pressed(); $('runError').textContent = e.message; }
+      poll();
+    };
+    box.append(stop);
+  }
+  const pair = document.createElement('div');
+  pair.className = 'pair';
+  pair.append(figure(job, 'sketch.png', 'Input'));
+  const [main, caption] = job.pose_only
+    ? ['sketch/spin.png', 'Pose only: SPIN\'s first guess, not fitted to the sketch']
+    : ['sketch/us.png', 'Final result: overlay on the sketch, then the body from other sides'];
+  if ((job.files || []).some(f => f.path === main)) pair.append(figure(job, main, caption));
+  box.append(pair);
+  if (job.state === 'done' && !job.pose_only) box.insertAdjacentHTML('beforeend', '<p class="muted">Check which way the body faces. '
+    + 'One drawing does not fix depth, so the body can fit the 2D lines while facing the wrong way.</p>');
+  group(box, 'Final body', 'trio', job, [['sketch/us_orig.png', 'Sketch'], ['sketch/us_same.png', 'As seen from the viewer'],
+    ['sketch/us_alt.png', 'Turned']]);
+  group(box, 'How it got there', 'trio', job, [['sketch/spin_2dkps.png', '2D pose read from the sketch'],
+    ['sketch/spin.png', '1. First guess (SPIN)'], ['sketch/eft.png', '2. Fit to 2D pose'], ['sketch/dc.png', '3. Depth and contact fit'],
+    ['sketch/us.png', '4. Final'], ['sketch/mask.png', 'Contact mask']]);
+
+  if (job.files?.length) {
+    box.insertAdjacentHTML('beforeend', '<h3>Files</h3><p class="muted">.ply and .pkl: the body mesh and its parameters. '
+      + '.html: a 3D view to open in a browser. These contain SMPL-X data: do not share or publish them.</p><div class="files"></div>');
+    const list = box.querySelector('.files');
+    const add = (text, path, name) => {
+      const a = document.createElement('a');
+      a.textContent = text; a.onclick = () => download(path, name, a);
+      list.append(a);
+    };
+    add('Everything (.zip)', `/zip/${job.id}`, `${job.id}.zip`);
+    for (const f of job.files) add(f.path, `/files/${job.id}/${f.path}`, f.path.split('/').pop());
+  }
+}
+
+function describe(job) {
+  const summary = $('run').querySelector('.summary');
+  if (job.state === 'done') {
+    summary.textContent = `${job.pose_only ? 'Pose only' : 'Fitting'} ${job.seconds} s · total wait ${job.total_seconds} s (includes starting the GPU) · `
+      + `peak GPU memory ${job.peak_gpu_mib ?? 'not measured'} MiB · about $${(job.total_seconds * 0.8 / 3600).toFixed(3)} · run ${job.id}`;
+  } else if (job.live) {
+    summary.textContent = `Running for ${job.live.seconds} s · peak GPU memory so far ${job.live.peak_gpu_mib} MiB`;
+  } else if (job.state === 'running') summary.textContent = 'Waiting for a GPU…';
+  else if (job.state === 'fetching') summary.textContent = 'Downloading the result files…';
+}
+
+// ---- Report tab: drawn from the saved runs ----
+const STAGE_NAMES = ['First guess (SPIN)', 'Fit to 2D pose', 'Depth and contact fit', 'Final fit and renders'];
+const escapeHtml = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+
+// horizontal stacked bars; rows: [name, [values]] (a null value = not measured)
+function bars(box, rows, series, digits = 0) {
+  const most = Math.max(1, ...rows.map(([, v]) => v.reduce((a, b) => a + (b || 0), 0)));
+  const legend = series.length > 1
+    ? `<div class="legend">${series.map((s, i) => `<span><i style="background:var(--s${i + 1})"></i>${s}</span>`).join('')}</div>` : '';
+  box.innerHTML = legend + rows.map(([name, values]) => {
+    const total = values.reduce((a, b) => a + (b || 0), 0);
+    const parts = values.map((v, i) => v ? `<i style="width:${(v / most * 82).toFixed(2)}%;background:var(--s${i + 1})" `
+      + `title="${escapeHtml(name)} · ${series[i]}: ${v.toFixed(digits)}"></i>` : '').join('');
+    return `<div class="bar"><div>${escapeHtml(name)}</div><div class="track">${parts}<span>${total ? total.toFixed(digits) : 'not measured'}</span></div></div>`;
+  }).join('');
+}
+
+function drawReport() {
+  const key = JSON.stringify(jobs.map(j => [j.id, j.state, j.verdict]));
+  if ($('report').hidden || key === drawnReport) return;
+  drawnReport = key;
+  const done = jobs.filter(j => j.state === 'done' && !j.pose_only).reverse();  // full runs only  // oldest first
+  const total = done.reduce((sum, j) => sum + j.total_seconds, 0);
+  const peak = Math.max(0, ...done.map(j => j.peak_gpu_mib || 0));
+  const tile = (value, label) => `<div class="tile"><b>${value}</b>${label}</div>`;
+  $('tiles').innerHTML = tile(done.length, 'finished runs')
+    + tile(done.length ? Math.round(done.reduce((s, j) => s + j.seconds, 0) / done.length) + ' s' : '–', 'average fitting time')
+    + tile((peak / 1024).toFixed(1) + ' GiB', 'highest GPU memory')
+    + tile('$' + (total * 0.8 / 3600).toFixed(2), 'upper estimate at $0.80/h');
+  bars($('cTime'), done.map(j => [j.filename, [j.seconds, j.total_seconds - j.seconds]]), ['Fitting', 'Everything else']);
+  bars($('cStage'), done.map(j => [j.filename, ['spin', 'eft', 'dc', 'us'].map(s => j.stage_seconds?.[s])]), STAGE_NAMES);
+  bars($('cMem'), done.map(j => [j.filename, [j.peak_gpu_mib ? j.peak_gpu_mib / 1024 : null]]), ['Peak GPU memory'], 1);
+  $('rRuns').replaceChildren(...done.map(job => {
+    const box = document.createElement('div');
+    box.innerHTML = '<h3></h3><p></p>';
+    box.querySelector('h3').textContent = job.filename;
+    box.querySelector('p').textContent = job.verdict || 'Not reviewed yet: check the pose and the facing direction yourself.';
+    const pair = document.createElement('div');
+    pair.className = 'pair';
+    pair.append(figure(job, 'sketch.png', 'Input'), figure(job, 'sketch/us.png', 'Result'));
+    box.append(pair);
+    return box;
+  }));
+  $('rTable').innerHTML = '<table><tr><th>picture</th><th>state</th><th>fitting s</th><th>total s</th><th>peak GPU MiB</th><th>run</th></tr>'
+    + jobs.map(j => `<tr><td>${escapeHtml(j.filename)}</td><td>${j.state}</td><td>${j.seconds ?? '–'}</td><td>${j.total_seconds ?? '–'}</td>`
+      + `<td>${j.peak_gpu_mib ?? '–'}</td><td>${j.id}</td></tr>`).join('') + '</table>';
+}
+
+function tab(name) {
+  $('report').hidden = name !== 'report'; $('test').hidden = name === 'report';
+  $('tabReport').classList.toggle('on', name === 'report'); $('tabTest').classList.toggle('on', name !== 'report');
+  history.replaceState(null, '', name === 'report' ? '#report' : '/');
+  drawReport();
+}
+$('tabTest').onclick = () => tab('test');
+$('tabReport').onclick = () => tab('report');
+
+let readingLogs = false;
+async function pollLogs() {
+  if (readingLogs) return;
+  readingLogs = true;
+  try {
+    const {following, lines} = await (await request('/logs')).json();
+    const box = $('clog'), text = lines.join('\n') || 'No log lines yet. They appear once a GPU container starts.';
+    if (text !== box.textContent) {
+      const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 12;  // do not move a reader who scrolled up
+      const top = box.scrollTop;
+      box.textContent = text;
+      box.scrollTop = atEnd ? box.scrollHeight : top;
+    }
+    $('clogNote').textContent = following ? `Live from Modal (last ${lines.length} lines). Scroll up to pause following.`
+      : 'The log stream is not connected.';
+  } catch (e) { $('clogNote').textContent = 'Lost contact with ui.py.'; }
+  readingLogs = false;
+}
+
+function render() { drawHistory(); drawRun(); drawReport(); updateGo(); }
+
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    const data = await (await request('/status')).json();
+    ({checks, jobs} = data);
+    health(true);
+    $('events').textContent = data.events.slice().reverse().join('\n') || 'Nothing yet.';  // newest first
+    selected ||= jobs[0]?.id;
+    render();
+  } catch (e) {
+    health(false);
+    $('events').textContent = 'Lost contact with ui.py: ' + e.message;
+  }
+  polling = false;
+}
+health(false);
+if (location.hash === '#report') tab('report');
+poll();
+setInterval(poll, 3000);
+pollLogs();
+setInterval(pollLogs, 1500);
+
+// Paste from the clipboard: a copied image, or copied SVG code.
+function clipboardPicture(data) {
+  const image = [...data.files].find(f => f.type.startsWith('image/'));
+  if (image) return image;
+  const text = data.getData('image/svg+xml') || data.getData('text/plain');
+  return /^\s*(<\?xml[\s\S]*?)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[\s\S]*?>\s*)?<svg[\s>]/i.test(text)
+    ? new File([text], 'pasted.svg', {type: 'image/svg+xml'}) : null;
+}
+function pasteNote(text) {
+  let note = document.getElementById('pasteNote');
+  if (!note) {
+    note = Object.assign(document.createElement('div'), {id: 'pasteNote'});
+    note.style.cssText = 'position:fixed;right:16px;bottom:16px;padding:10px 14px;border-radius:8px;background:#222;color:#fff;border:1px solid #666;z-index:99';
+    document.body.append(note);
+  }
+  note.textContent = text; note.hidden = false;
+  clearTimeout(note.timer); note.timer = setTimeout(() => note.hidden = true, 3500);
+}
+// a drop that misses the box must not make the browser leave the page
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => e.preventDefault());
+addEventListener('paste', e => {
+  const file = clipboardPicture(e.clipboardData);
+  if (!file) {
+    if (!e.target.closest?.('input, textarea')) pasteNote('No picture in the clipboard. Copy an image or SVG code, or drag the file in.');
+    return;
+  }
+  e.preventDefault();
+  pasteInto(file);
+});
+
+function pasteInto(file) {
+  if (!$('drop').offsetParent) return pasteNote('Switch to the Test tab to paste a picture.');
+  if (converting || sending) return pasteNote('Still busy with the last picture. Paste again in a moment.');
+  pasteNote('Pasted ✓');
+  upload(file);
+}
+</script>

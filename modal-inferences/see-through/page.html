@@ -1,0 +1,432 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>See-through test bench</title>
+<style>
+  :root { color-scheme: light dark; --line: #8885; --accent: #3b82f6; }
+  body { font: 15px system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 24px; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  h1 { font-size: 22px; } h2 { font-size: 16px; margin-top: 0; }
+  #drop { border: 2px dashed var(--line); border-radius: 8px; padding: 28px; text-align: center; cursor: pointer; }
+  #drop.over { border-color: var(--accent); }
+  .muted { opacity: .7; font-size: 13px; }
+  .error { color: #dc2626; white-space: pre-wrap; }
+  button, a.button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
+  a.button { display: inline-block; color: inherit; text-decoration: none; margin-right: 8px; }
+  .go { background: var(--accent); color: white !important; border-color: var(--accent) !important; }
+  button:disabled { opacity: .5; cursor: default; }
+  .flag { display: inline-block; margin: 0 14px 4px 0; font-size: 13px; white-space: nowrap; }
+  .flag::before { display: inline-block; width: 1.3em; font-weight: bold; }
+  .ok::before { content: '✓'; color: #16a34a; }
+  .busy::before { content: '●'; color: #f59e0b; }
+  .bad::before { content: '✕'; color: #dc2626; }
+  .wait::before { content: '○'; color: #888; }
+  pre { max-height: 220px; overflow: auto; font-size: 12px; background: #8881; padding: 8px; border-radius: 6px;
+        white-space: pre-wrap; }
+  .checker { background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 16px 16px; border-radius: 6px;
+             border: 1px solid var(--line); }
+  #preview { max-width: 280px; max-height: 280px; }
+  .top { display: flex; flex-wrap: wrap; gap: 16px; }
+  .top figure { margin: 0; width: 320px; }
+  .stack { position: relative; aspect-ratio: 1; }
+  .top img.full, .stack img { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .layers { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 12px; }
+  .layers label { font-size: 13px; cursor: pointer; }
+  .layers img { width: 100%; aspect-ratio: 1; object-fit: contain; display: block; }
+  nav button { border: 0; border-bottom: 3px solid transparent; background: none; color: inherit; border-radius: 0; }
+  nav button.on { border-bottom-color: var(--accent); font-weight: 600; }
+  :root { --s1: #2a78d6; --grid: #e4e4e4; --ink2: #666; }
+  @media (prefers-color-scheme: dark) { :root { --s1: #3987e5; --grid: #333; --ink2: #9c9c9c; } }
+  #logs { height: 260px; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+  .tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+  .tile b { display: block; font-size: 22px; }
+  svg.bars { width: 100%; max-width: 760px; height: auto; font-size: 12px; fill: var(--ink2); display: block; }
+  table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; width: 100%; }
+  th, td { border-bottom: 1px solid var(--line); padding: 4px 10px; text-align: left; vertical-align: top; }
+  button.busy-btn { cursor: progress; }
+  #history button { margin: 0 8px 8px 0; padding: 6px; text-align: center; font-size: 12px; background: none; color: inherit; }
+  #history button.on { border-color: var(--accent); border-width: 2px; }
+  #history img { width: 96px; height: 96px; object-fit: contain; display: block; background: white; border-radius: 4px; }
+</style>
+
+<h1>See-through test bench</h1>
+<p class="muted">One character drawing in, separated part layers and a PSD out. Built for coloured anime illustrations.</p>
+
+<nav><button id="tabTest" class="on">Test</button><button id="tabReport">Report</button></nav>
+<p></p>
+
+<div id="report" hidden>
+  <div id="tiles" class="tiles"></div>
+  <section><h2>Time per drawing</h2><p class="muted">Seconds of model run on one L4. Hover a bar for details.</p><div id="rTime"></div></section>
+  <section><h2>Peak GPU memory</h2><p class="muted">GiB. The full width is the L4's 24 GB.</p><div id="rMem"></div></section>
+  <section><h2>Layers found</h2><p class="muted">More is not always better: check the verdicts for missing parts.</p><div id="rLayers"></div></section>
+  <section><h2>All tested runs</h2><div id="rTable" style="overflow-x:auto"></div></section>
+  <div id="rRuns"></div>
+</div>
+
+<div id="test">
+<section>
+  <h2>Status</h2>
+  <div id="flags"></div>
+  <details open><summary>Activity log</summary><pre id="events">Connecting…</pre></details>
+</section>
+
+<section>
+  <h2>1. Your picture</h2>
+  <div id="drop">Drop a PNG, JPG, WEBP or SVG here, or click to choose, or paste with Ctrl+V</div>
+  <input id="file" type="file" accept=".png,.jpg,.jpeg,.webp,.svg,image/*" hidden>
+  <p id="upStatus" class="muted">Best results: one character, plain background.</p>
+  <img id="preview" class="checker" hidden alt="the PNG See-through will read">
+</section>
+
+<section>
+  <h2>2. Run</h2>
+  <p><label><input id="tblr" type="checkbox"> Also split left/right parts and front/back hair</label></p>
+  <button id="go" class="go" disabled>Separate on Modal GPU</button>
+  <span class="muted">One paid L4 GPU run, a few minutes.</span>
+  <p id="runError" class="error"></p>
+</section>
+
+<section>
+  <h2>3. Result</h2>
+  <div id="result"><span class="muted">Nothing yet.</span></div>
+</section>
+
+<section>
+  <h2>Container logs</h2>
+  <p class="muted">Live output from the Modal containers while this server runs. Scroll up to pause following.</p>
+  <pre id="logs">Waiting for output…</pre>
+</section>
+
+<section>
+  <h2>History</h2>
+  <div id="history"><span class="muted">Nothing yet.</span></div>
+</section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let current = null, polling = false, jobs = [], selected = null, drawn = '', listed = '';
+let uploading = false, sending = false;
+const stopping = new Set();
+const hidden = {};  // run name -> layer files switched off in the combined view
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {...options, headers: {'X-UI': '1', ...options.headers}});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+async function upload(file) {
+  if (!file || uploading) return;
+  uploading = true; current = null; goState(); $('preview').hidden = true;
+  $('upStatus').className = 'muted';
+  $('upStatus').textContent = 'Converting to PNG on Modal…';
+  try {
+    const name = file.name.replace(/[^\x20-\x7e]/g, '_');
+    const ready = await api('/prepare', {method: 'POST', body: file, headers: {'X-Filename': name}});
+    current = ready.id;
+    $('preview').src = 'data:image/png;base64,' + ready.png;
+    $('preview').hidden = false;
+    $('upStatus').textContent = (ready.converted_from_svg ? 'SVG converted to PNG. ' : '')
+      + `This is exactly what See-through will read (${ready.size[0]} × ${ready.size[1]}).`;
+  } catch (e) {
+    $('upStatus').className = 'error';
+    $('upStatus').textContent = e.message;
+  }
+  uploading = false; goState();
+}
+
+const runName = () => current && current + ($('tblr').checked ? '-lr' : '');
+
+// The run button always says why it can or cannot be pressed.
+function goState() {
+  const job = jobs.find(j => j.name === runName()), busy = sending || job?.state === 'running';
+  $('go').disabled = uploading || busy || !current;
+  $('go').classList.toggle('busy-btn', busy || uploading);
+  $('go').textContent = uploading ? 'Converting picture…' : sending ? 'Sending…'
+    : job?.state === 'running' ? 'Running… (see Result below)'
+    : job?.state === 'done' ? 'Run again on Modal GPU' : 'Separate on Modal GPU';
+  $('drop').textContent = uploading ? 'Converting…' : 'Drop a PNG, JPG, WEBP or SVG here, or click to choose, or paste with Ctrl+V';
+}
+$('tblr').onchange = goState;
+
+$('drop').onclick = () => $('file').click();
+$('file').onchange = e => { upload(e.target.files[0]); e.target.value = ''; };
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); upload(e.dataTransfer.files[0]); };
+
+$('go').onclick = async () => {
+  if (sending || uploading || !current) return;
+  const name = runName(), tblr = $('tblr').checked;
+  if (jobs.find(j => j.name === name)?.state === 'done'
+      && !confirm('This picture has already been run. Run it again on a paid GPU?')) return;
+  $('runError').textContent = '';
+  sending = true; goState();
+  try {
+    await api('/run', {method: 'POST', body: JSON.stringify({id: current, tblr_split: tblr})});
+    selected = name; drawn = '';
+    await refresh();
+  } catch (e) { $('runError').textContent = e.message; }
+  sending = false; goState();
+};
+
+async function stopRun(name, button) {
+  if (stopping.has(name)) return;
+  stopping.add(name); button.disabled = true; button.textContent = 'Stopping…';
+  try {
+    await api('/cancel', {method: 'POST', body: JSON.stringify({name})});
+    await refresh();
+  } catch (e) { $('runError').textContent = 'Could not stop: ' + e.message; }
+  stopping.delete(name); drawn = ''; render();
+}
+
+const flag = (state, text) => `<span class="flag ${state}">${text}</span>`;
+
+function health(server, checks = {}) {
+  const tri = v => v === true ? 'ok' : v === false ? 'bad' : 'wait';
+  $('flags').innerHTML = flag(server ? 'ok' : 'bad', 'ui.py running')
+    + flag(server ? tri(checks.modal) : 'wait', 'Modal connection')
+    + flag(server ? tri(checks.upload) : 'wait', 'Picture converted');
+}
+
+function stages(job) {
+  const names = ['Sent to Modal', 'GPU started', 'Layers separated', 'Depth estimated', 'Saved'];
+  const stage = job.live?.stage || job.stage;
+  // index of the step being worked on
+  const now = job.state === 'done' ? 5 : {loading: 2, layers: 2, depth: 3, saving: 4}[stage] || 1;
+  return names.map((name, i) => flag(
+    i < now ? 'ok' : i > now ? 'wait' : job.state === 'failed' ? 'bad' : 'busy', name)).join('');
+}
+
+// Layers are full-canvas PNGs, so small parts are invisible as thumbnails: crop each to what it holds.
+function crop(img) {
+  img.onload = () => {
+    img.onload = null;
+    const canvas = document.createElement('canvas'), w = canvas.width = img.naturalWidth, h = canvas.height = img.naturalHeight;
+    const g = canvas.getContext('2d', {willReadFrequently: true});
+    g.drawImage(img, 0, 0);
+    const alpha = g.getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (alpha[(y * w + x) * 4 + 3] > 10) {
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    if (x1 < 0) return;
+    const cut = document.createElement('canvas');
+    cut.width = x1 - x0 + 1; cut.height = y1 - y0 + 1;
+    cut.getContext('2d').drawImage(canvas, x0, y0, cut.width, cut.height, 0, 0, cut.width, cut.height);
+    img.src = cut.toDataURL();
+  };
+}
+
+function figure(title, html) {
+  return `<figure><div class="stack checker">${html}</div><figcaption class="muted">${title}</figcaption></figure>`;
+}
+
+function show(job) {
+  const box = $('result');
+  if (!job) return;
+  if (job.state !== 'running' || box.dataset.running !== job.name) {
+    box.innerHTML = '<b></b><div class="stages"></div>';
+    box.firstChild.textContent = job.name;
+    delete box.dataset.running;
+    if (job.state === 'running') {
+      box.dataset.running = job.name;
+      box.insertAdjacentHTML('beforeend', '<p class="muted note"></p>');
+      const stop = document.createElement('button');
+      stop.textContent = stopping.has(job.name) ? 'Stopping…' : 'Stop';
+      stop.disabled = stopping.has(job.name);
+      stop.onclick = () => stopRun(job.name, stop);
+      box.append(stop);
+    }
+  }
+  box.querySelector('.stages').innerHTML = stages(job);
+  if (job.state === 'failed') {
+    const p = document.createElement('p'); p.className = 'error'; p.textContent = job.error; box.append(p);
+    return;
+  }
+  if (job.state === 'running') {
+    const live = job.live;
+    box.querySelector('.note').textContent = `${Math.round(job.waited)} s since sent`
+      + (live ? ` · GPU memory now ${live.gpu_mib} MiB, peak ${live.peak_gpu_mib} MiB` : ' · queued or starting a GPU…')
+      + ' · about 8 minutes of model run per picture';
+    return;
+  }
+  const r = job.result, base = `/results/${job.name}/`, off = hidden[job.name] ||= new Set();
+  box.insertAdjacentHTML('beforeend', `<p class="muted">${r.layers.length} layers · ${r.seconds.toFixed(0)} s model run `
+    + `(${r.total_seconds.toFixed(0)} s on the GPU container) · peak GPU memory ${(r.peak_gpu_mib / 1024).toFixed(1)} GiB`
+    + `${job.tblr_split ? ' · left/right split' : ''}</p>`
+    + `<p><a class="button go" href="${base}${job.name}.psd" download>Download PSD</a>`
+    + `<a class="button" href="${base}${job.name}_depth.psd" download>Depth PSD</a></p>`
+    + '<div class="top">'
+    + figure('Input', `<img class="full" src="${base}input.png" alt="input">`)
+    + figure('Combined layers (tick layers below to show or hide)', r.layers.map(l =>
+        `<img src="${base}${l.file}" data-file="${l.file}" alt="" ${off.has(l.file) ? 'hidden' : ''}>`).join(''))
+    + '</div><p class="muted">Layers, front first, each zoomed to its own contents. The number is the share of the canvas the layer covers.</p>'
+    + '<div class="layers">' + [...r.layers].reverse().map(l =>
+        `<label><img class="checker" src="${base}${l.file}" alt="${l.name}">`
+        + `<input type="checkbox" value="${l.file}" ${off.has(l.file) ? '' : 'checked'}> ${l.name} `
+        + `<span class="muted">${(l.coverage * 100).toFixed(2)}%</span></label>`).join('') + '</div>');
+  box.querySelectorAll('.layers img').forEach(crop);
+  box.querySelectorAll('.layers input').forEach(c => c.onchange = () => {
+    c.checked ? off.delete(c.value) : off.add(c.value);
+    box.querySelector(`[data-file="${c.value}"]`).hidden = !c.checked;
+  });
+}
+
+function showHistory() {
+  const signature = JSON.stringify([selected, jobs.map(j => [j.name, j.state])]);
+  if (!jobs.length || signature === listed) return;
+  listed = signature;  // rebuild only on change, so a click is never lost to a redraw
+  $('history').replaceChildren(...jobs.map(job => {
+    const b = document.createElement('button');
+    b.className = job.name === selected ? 'on' : '';
+    if (job.state === 'done') b.innerHTML = `<img src="/results/${job.name}/input.png" alt="">`;
+    b.append(`${job.name}${job.state === 'done' ? '' : ' (' + job.state + ')'}`);
+    b.onclick = () => { selected = job.name; drawn = ''; render(); };
+    return b;
+  }));
+}
+
+function render() {
+  selected ||= jobs[0]?.name;
+  const job = jobs.find(j => j.name === selected);
+  const state = JSON.stringify(job || null);
+  if (state !== drawn) { drawn = state; show(job); }
+  showHistory();
+  goState();
+}
+
+async function refresh() {
+  const status = await api('/status');
+  jobs = status.jobs;
+  health(true, status.checks);
+  $('events').textContent = status.events.slice().reverse().join('\n') || 'Nothing yet.';  // newest first
+  render();
+}
+
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    await refresh();
+  } catch (e) {
+    health(false);
+    $('events').textContent = 'Lost contact with ui.py: ' + e.message;
+  }
+  polling = false;
+}
+
+async function pollLogs() {
+  try {
+    const {lines} = await api('/logs');
+    const box = $('logs'), text = lines.join('\n') || 'Waiting for output…';
+    if (box.textContent !== text) {
+      const following = box.scrollHeight - box.scrollTop - box.clientHeight < 30, at = box.scrollTop;
+      box.textContent = text;
+      box.scrollTop = following ? box.scrollHeight : at;
+    }
+  } catch (e) { /* the status flags already show a lost server */ }
+  setTimeout(pollLogs, 1500);
+}
+
+// ---- Report tab ----
+// One series per chart: horizontal bars from zero, the value written at each bar's end.
+function bars(box, rows, max, label) {
+  const W = 760, L = 230, R = 70, row = 30, H = rows.length * row + 4;
+  box.innerHTML = `<svg class="bars" viewBox="0 0 ${W} ${H}" role="img">` + rows.map((r, i) => {
+    const w = (W - L - R) * r.value / max, y = i * row + 6, k = Math.min(4, w);
+    return `<g><title>${r.title}: ${label(r.value)}</title><rect x="0" y="${y - 6}" width="${W}" height="${row}" fill="transparent"/>`
+      + `<text x="${L - 8}" y="${y + 13}" text-anchor="end">${r.title}</text>`
+      + `<path fill="var(--s1)" d="M${L} ${y}h${w - k}a${k} ${k} 0 0 1 ${k} ${k}v${18 - 2 * k}a${k} ${k} 0 0 1 ${-k} ${k}H${L}z"/>`
+      + `<text x="${L + w + 8}" y="${y + 13}">${label(r.value)}</text></g>`;
+  }).join('') + `<line x1="${L}" x2="${L}" y1="0" y2="${H}" stroke="var(--grid)"/></svg>`;
+}
+
+let reported = false;
+async function loadReport() {
+  if (reported) return;
+  reported = true;
+  const runs = await api('/report');
+  if (!runs.length) { $('tiles').textContent = 'No tested runs found in results/.'; reported = false; return; }
+  const seconds = runs.map(r => r.result.seconds), peak = Math.max(...runs.map(r => r.result.peak_gpu_mib)) / 1024;
+  const tile = (value, text) => `<div class="tile"><b>${value}</b>${text}</div>`;
+  $('tiles').innerHTML = tile(runs.length, 'GPU runs')
+    + tile((seconds.reduce((a, b) => a + b) / runs.length / 60).toFixed(1) + ' min', 'average per drawing')
+    + tile(peak.toFixed(1) + ' GiB', 'peak GPU memory')
+    + tile('~$' + (seconds.reduce((a, b) => a + b) / runs.length / 3600 * 0.8).toFixed(2), 'GPU cost per drawing (at $0.80/h)')
+    + tile(runs.filter(r => r.rating === 'Clean').length + ' of ' + runs.length, 'runs separated cleanly');
+  const data = f => runs.map(r => ({title: r.title, value: f(r.result)}));
+  bars($('rTime'), data(r => r.seconds), Math.max(...seconds), v => Math.round(v) + ' s');
+  bars($('rMem'), data(r => r.peak_gpu_mib / 1024), 24, v => v.toFixed(1) + ' GiB');
+  bars($('rLayers'), data(r => r.layers.length), Math.max(...runs.map(r => r.result.layers.length)), v => v + ' layers');
+  $('rTable').innerHTML = '<table><tr><th>Drawing</th><th>Verdict</th><th>Layers</th><th>Seconds</th><th>GPU MiB</th><th>Missing or wrong</th></tr>'
+    + runs.map(r => `<tr><td>${r.title}</td><td>${r.rating}</td><td>${r.result.layers.length}</td><td>${r.result.seconds.toFixed(0)}</td>`
+      + `<td>${r.result.peak_gpu_mib}</td><td>${r.missing}</td></tr>`).join('') + '</table>';
+  $('rRuns').innerHTML = runs.map(r => {
+    const base = `/results/${r.name}/`;
+    return `<section><h2>${r.title}: ${r.rating}</h2><p class="muted">${r.input}</p><p>${r.verdict}<br><b>Missing or wrong:</b> ${r.missing}</p>`
+      + '<div class="top">' + figure('Input', `<img class="full" src="${base}input.png" alt="input">`)
+      + figure('Combined layers', `<img class="full" src="${base}preview.png" alt="combined layers">`) + '</div>'
+      + `<div class="layers">${[...r.result.layers].reverse().map(l => `<div><img class="checker" src="${base}${l.file}" alt="${l.name}">`
+        + `<span class="muted">${l.name}</span></div>`).join('')}</div>`
+      + `<p><a class="button" href="${base}${r.name}.psd" download>Download PSD</a></p></section>`;
+  }).join('');
+  $('rRuns').querySelectorAll('.layers img').forEach(crop);
+}
+
+function tab(name) {
+  $('report').hidden = name !== 'report'; $('test').hidden = name !== 'test';
+  $('tabReport').classList.toggle('on', name === 'report'); $('tabTest').classList.toggle('on', name === 'test');
+  window.history.replaceState(null, '', name === 'report' ? '#report' : '/');
+  if (name === 'report') loadReport().catch(e => { reported = false; $('tiles').textContent = 'Could not load: ' + e.message; });
+}
+$('tabTest').onclick = () => tab('test');
+$('tabReport').onclick = () => tab('report');
+
+setInterval(poll, 3000);
+poll();
+pollLogs();
+if (location.hash === '#report') tab('report');
+
+// Paste from the clipboard: a copied image, or copied SVG code.
+function clipboardPicture(data) {
+  const image = [...data.files].find(f => f.type.startsWith('image/'));
+  if (image) return image;
+  const text = data.getData('image/svg+xml') || data.getData('text/plain');
+  return /^\s*(<\?xml[\s\S]*?)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[\s\S]*?>\s*)?<svg[\s>]/i.test(text)
+    ? new File([text], 'pasted.svg', {type: 'image/svg+xml'}) : null;
+}
+function pasteNote(text) {
+  let note = document.getElementById('pasteNote');
+  if (!note) {
+    note = Object.assign(document.createElement('div'), {id: 'pasteNote'});
+    note.style.cssText = 'position:fixed;right:16px;bottom:16px;padding:10px 14px;border-radius:8px;background:#222;color:#fff;border:1px solid #666;z-index:99';
+    document.body.append(note);
+  }
+  note.textContent = text; note.hidden = false;
+  clearTimeout(note.timer); note.timer = setTimeout(() => note.hidden = true, 3500);
+}
+// a drop that misses the box must not make the browser leave the page
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => e.preventDefault());
+addEventListener('paste', e => {
+  const file = clipboardPicture(e.clipboardData);
+  if (!file) {
+    if (!e.target.closest?.('input, textarea')) pasteNote('No picture in the clipboard. Copy an image or SVG code, or drag the file in.');
+    return;
+  }
+  e.preventDefault();
+  pasteInto(file);
+});
+
+function pasteInto(file) {
+  if (!$('drop').offsetParent) return pasteNote('Switch to the Test tab to paste a picture.');
+  if (uploading) return pasteNote('Still busy with the last picture. Paste again in a moment.');
+  pasteNote('Pasted ✓');
+  upload(file);
+}
+</script>

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sketch2Pose (CPU)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; background: #111; color: #eee; }
+  h1 { font-size: 1.4rem; margin: 0 0 8px; }
+  p { color: #bbb; max-width: 60rem; }
+  #drop { border: 2px dashed #555; border-radius: 8px; padding: 32px; text-align: center; cursor: pointer; margin: 16px 0; }
+  #drop.over { border-color: #8af; }
+  button { padding: 8px 16px; font-size: 1rem; }
+  #status { margin: 12px 0; min-height: 1.2em; }
+  .error { color: #f77; }
+  pre { background: #1b1b1b; padding: 12px; overflow: auto; max-height: 320px; font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+  .grid img { width: 100%; background: #fff; border-radius: 4px; }
+  a { color: #8af; }
+</style>
+</head>
+<body>
+<h1>Sketch2Pose (CPU)</h1>
+<p>Testing only. Upload one character sketch. The run takes minutes on a CPU; the page waits for it.</p>
+
+<div id="drop">Drop an image here, or click to choose one<input id="file" type="file" accept="image/*" hidden></div>
+<button id="run" disabled>Analyse</button>
+<div id="status"></div>
+<div id="result"></div>
+
+<script>
+  const drop = document.getElementById('drop');
+  const fileInput = document.getElementById('file');
+  const runBtn = document.getElementById('run');
+  const statusEl = document.getElementById('status');
+  const resultEl = document.getElementById('result');
+  let chosen = null;
+
+  function setChosen(file) {
+    chosen = file;
+    runBtn.disabled = !file;
+    drop.textContent = file ? file.name : 'Drop an image here, or click to choose one';
+  }
+
+  drop.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => setChosen(fileInput.files[0]));
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    if (e.dataTransfer.files[0]) setChosen(e.dataTransfer.files[0]);
+  });
+
+  runBtn.addEventListener('click', async () => {
+    if (!chosen) return;
+    runBtn.disabled = true;
+    resultEl.replaceChildren();
+    statusEl.className = '';
+    statusEl.textContent = 'Running Sketch2Pose on the CPU... this can take several minutes.';
+    try {
+      const res = await fetch('/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': chosen.type || 'application/octet-stream' },
+        body: chosen,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        statusEl.className = 'error';
+        statusEl.textContent = data.error || res.statusText;
+        if (data.log_tail) {
+          const pre = document.createElement('pre');
+          pre.textContent = data.log_tail.join('\n');
+          resultEl.appendChild(pre);
+        }
+        return;
+      }
+      statusEl.textContent = `Done in ${data.elapsed_s} s (run ${data.run_id}).`;
+      const grid = document.createElement('div');
+      grid.className = 'grid';
+      for (const f of data.files) {
+        const url = `/files/${data.run_id}/output/${f.path}`;
+        if (f.path.endsWith('.png')) {
+          const img = document.createElement('img');
+          img.src = url;
+          img.alt = f.path;
+          grid.appendChild(img);
+        }
+        const link = document.createElement('a');
+        link.href = url;
+        link.textContent = f.path;
+        link.target = '_blank';
+        const wrap = document.createElement('div');
+        wrap.appendChild(link);
+        grid.appendChild(wrap);
+      }
+      resultEl.appendChild(grid);
+    } catch (err) {
+      statusEl.className = 'error';
+      statusEl.textContent = `Request failed: ${err.message}`;
+    } finally {
+      runBtn.disabled = !chosen;
+    }
+  });
+</script>
+</body>
+</html>

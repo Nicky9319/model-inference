@@ -1,0 +1,12 @@
+[
+  {
+    "id": "shot01-inbetween-005",
+    "payload": {
+      "frame_a": "inputs/frame_004.png",
+      "frame_b": "inputs/frame_006.png",
+      "rough": "inputs/rough_005.png",
+      "prompt": "Picture 1 is the previous frame, Picture 2 is the next frame, Picture 3 is a rough in-between. Redraw Picture 3 as a clean in-between frame in the line style of Pictures 1 and 2.",
+      "seed": 0
+    }
+  }
+]
