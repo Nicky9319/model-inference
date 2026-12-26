@@ -5,7 +5,7 @@ to find a drawn character and its joints, then `parts.py` labels head, torso, ar
 
 ## Run
 
-After `up`, open http://127.0.0.1:8088 to upload one drawing. For a whole folder, use `parts.py`.
+After `up`, open http://127.0.0.1:8095 and drag in, paste (Ctrl+V) or upload one drawing. For a whole folder, use `parts.py`.
 
     docker compose up -d --build     # wait about 30 s for the models to load
     docker compose exec --user $(id -u):$(id -g) animated-drawings python parts.py /data/inputs /data/results
@@ -22,6 +22,9 @@ left leg, right arm, right leg). Limited to 4 CPUs and 6 GB in `docker-compose.y
 |---|---|
 | Character detector | 44.0 M |
 | Pose estimator | 34.0 M |
+
+The page shows every character that scores at least the "Minimum score" (default 0.8), each with its own
+skeleton and parts, plus one combined picture. Each part is also shown on its own, as a transparent PNG you can download. The folder command still labels only the best one per image.
 
 ## First test (2026-12-25, six Luffy images)
 

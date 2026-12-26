@@ -7,6 +7,7 @@ import sys, time, tempfile
 from pathlib import Path
 import cv2
 import numpy as np
+import requests
 import yaml
 from image_to_annotations import image_to_annotations, segment
 
@@ -64,16 +65,53 @@ def label(mask, j):
     best = np.argmin(np.stack([score[n] for n in names]), axis=0)
     return names, np.where(mask > 0, best + 1, 0)
 
-def run(src: Path, out: Path):
-    out.mkdir(parents=True, exist_ok=True)
-    data = src.read_bytes()
-    svg = is_svg(data)
-    img = render_svg(data, PNG_SIDE) if svg else cv2.imread(str(src), cv2.IMREAD_UNCHANGED)
+def load(data: bytes) -> np.ndarray:
+    """Decode a drawing to BGR on white, no larger than the models take."""
+    img = render_svg(data, PNG_SIDE) if is_svg(data) else cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
     if img.ndim == 2:
         img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
     if img.shape[2] == 4:  # put transparent drawings on white, not black
         a = img[:, :, 3:] / 255.0
         img = (img[:, :, :3] * a + 255 * (1 - a)).astype(np.uint8)
+    k = PNG_SIDE / max(img.shape[:2])
+    if k < 1:
+        img = cv2.resize(img, (round(k * img.shape[1]), round(k * img.shape[0])))
+    return img
+
+def detect(img):
+    """Every character the detector finds, as (score, [left, top, right, bottom]), best first."""
+    png = cv2.imencode('.png', img)[1].tobytes()
+    reply = requests.post('http://localhost:8080/predictions/drawn_humanoid_detector', files={'data': png})
+    reply.raise_for_status()
+    found = []
+    for d in sorted(reply.json(), key=lambda d: d['score'], reverse=True):
+        l, t, r, b = box = [round(v) for v in d['bbox']]
+        # drop a box that mostly repeats a better one
+        if all(max(0, min(r, R) - max(l, L)) * max(0, min(b, B) - max(t, T))
+               < 0.8 * min((r - l) * (b - t), (R - L) * (B - T)) for _, (L, T, R, B) in found):
+            found.append((d['score'], box))
+    return found
+
+def draw_skeleton(picture, skeleton):
+    at = {s['name']: tuple(int(v) for v in s['loc']) for s in skeleton}
+    for s in skeleton:
+        if s['parent']:
+            cv2.line(picture, at[s['name']], at[s['parent']], (40, 40, 40), 2)
+        cv2.circle(picture, at[s['name']], 4, (0, 0, 0), -1)
+
+def run(src: Path, out: Path, keep=None):
+    """Label one character: the best one found, or the one inside the box `keep`."""
+    out.mkdir(parents=True, exist_ok=True)
+    data = src.read_bytes()
+    svg = is_svg(data)
+    img = load(data)
+    if keep:  # blank everything else, so the pipeline can only pick this character
+        l, t, r, b = keep
+        pad = round(0.03 * max(r - l, b - t))
+        area = np.s_[max(0, t - pad):b + pad, max(0, l - pad):r + pad]
+        canvas = np.full_like(img, 255)
+        canvas[area] = img[area]
+        img = canvas
     with tempfile.NamedTemporaryFile(suffix='.png') as t:
         cv2.imwrite(t.name, img)
         image_to_annotations(t.name, str(out))
@@ -95,17 +133,40 @@ def run(src: Path, out: Path):
     overlay = tex.copy()
     for i, n in enumerate(names, 1):
         overlay[lab == i] = (0.45 * tex[lab == i] + 0.55 * np.array(COLORS[n])).astype(np.uint8)
-    for s in cfg['skeleton']:
-        p = tuple(int(v) for v in s['loc'])
-        if s['parent']:
-            cv2.line(overlay, p, tuple(int(v) for v in joints[s['parent']]), (40, 40, 40), 2)
-        cv2.circle(overlay, p, 4, (0, 0, 0), -1)
+    draw_skeleton(overlay, cfg['skeleton'])
     legend = np.full((tex.shape[0], 130, 3), 255, np.uint8)
     for i, n in enumerate(names):
         cv2.rectangle(legend, (8, 12 + 26 * i), (24, 28 + 26 * i), COLORS[n], -1)
         cv2.putText(legend, n, (30, 25 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1, cv2.LINE_AA)
     cv2.imwrite(str(out / 'parts.png'), np.hstack([overlay, legend]))
     cv2.imwrite(str(out / 'labels.png'), lab.astype(np.uint8))
+
+def cutouts(out: Path):
+    """Each labelled part of one character on its own, as (name, transparent PNG bytes)."""
+    texture = cv2.imread(str(out / 'texture.png'))
+    lab = cv2.imread(str(out / 'labels.png'), cv2.IMREAD_GRAYSCALE)
+    # the order of the numbers in labels.png, as label() assigns them
+    for number, name in enumerate(('head', 'torso', 'left_arm', 'left_leg', 'right_arm', 'right_leg'), 1):
+        ys, xs = np.nonzero(lab == number)
+        if len(ys) == 0:
+            continue
+        area = np.s_[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        part = cv2.cvtColor(texture[area], cv2.COLOR_BGR2BGRA)
+        part[:, :, 3] = np.where(lab[area] == number, 255, 0)
+        yield name, cv2.imencode('.png', part)[1].tobytes()
+
+def combine(img, folders):
+    """Put every character's parts and skeleton back onto the whole picture."""
+    whole = img.copy()
+    for number, out in enumerate(folders, 1):
+        box = yaml.safe_load((out / 'bounding_box.yaml').read_text())
+        region = whole[box['top']:box['bottom'], box['left']:box['right']]
+        lab = cv2.imread(str(out / 'labels.png'), cv2.IMREAD_GRAYSCALE)
+        overlay = cv2.imread(str(out / 'parts.png'))[:, :lab.shape[1]]
+        region[lab > 0] = overlay[lab > 0]
+        draw_skeleton(region, yaml.safe_load((out / 'char_cfg.yaml').read_text())['skeleton'])
+        cv2.putText(whole, str(number), (box['left'] + 4, box['top'] + 24), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 2, cv2.LINE_AA)
+    return whole
 
 if __name__ == '__main__':
     for src in sorted(p for p in Path(sys.argv[1]).iterdir() if p.suffix.lower() in ('.png', '.svg')):

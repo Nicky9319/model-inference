@@ -4,8 +4,8 @@ services:
     image: model-inference/animated-drawings-cpu:local
     container_name: animated-drawings-cpu
     ports:
-      # Upload page at http://127.0.0.1:8088. This machine only: there is no sign-in.
-      - "127.0.0.1:8088:8000"
+      # Upload page at http://127.0.0.1:8095. This machine only: there is no sign-in.
+      - "127.0.0.1:8095:8000"
     cpus: "4"
     mem_limit: 6g
     environment:
