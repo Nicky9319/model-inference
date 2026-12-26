@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<!-- Character skeleton test page (server.py). Testing only. Plain HTML and JavaScript, no build step. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Character skeleton</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0 auto; max-width: 1200px; padding: 24px; line-height: 1.4; }
+  h1 { margin: 0 0 4px; font-size: 1.6rem; }
+  h2 { font-size: 1.1rem; margin: 28px 0 8px; }
+  .lead { margin: 0 0 20px; opacity: 0.75; }
+  .drop {
+    display: block; border: 2px dashed #888; border-radius: 10px; padding: 28px; text-align: center;
+    cursor: pointer; transition: background 0.15s;
+  }
+  .drop.over { background: rgba(70, 140, 255, 0.12); border-color: #468cff; }
+  .drop input { display: none; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 14px 0; }
+  .row label { display: flex; gap: 6px; align-items: center; }
+  input[type=number] { width: 5.5em; }
+  button { padding: 6px 14px; font-size: 0.95rem; cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #status { min-height: 1.4em; margin: 6px 0; }
+  .error { color: #d33; }
+  .images { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  figure { margin: 0; }
+  figure img { width: 100%; height: auto; border-radius: 6px; background: #8882; display: block; }
+  figcaption { font-size: 0.9rem; margin-top: 4px; }
+  figcaption a { margin-left: 8px; }
+  table { border-collapse: collapse; font-size: 0.9rem; }
+  th, td { border-bottom: 1px solid #8884; padding: 4px 10px; text-align: left; }
+  th { font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; align-items: start; }
+  .guessed { color: #d80; }
+  #notes { color: #b60; }
+  #results[hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1>Character skeleton</h1>
+<p class="lead">Testing only. Upload a drawing, sketch or photo of one character. You get the body joints and face points
+(eyes, ears, nose, mouth corners), the silhouette and a few distances. Left and right are the character's own sides.</p>
+
+<label class="drop" id="drop">
+  <input type="file" id="file" accept="image/*">
+  <span>Drop an image here, or click to choose one</span>
+</label>
+
+<div class="row">
+  <label>People <select id="poses">
+    <option value="1" selected>1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+  </select></label>
+  <label>Confidence <input id="confidence" type="number" min="0.05" max="0.95" step="0.05" value="0.3"></label>
+  <button id="run" disabled>Analyse</button>
+</div>
+<div id="status" role="status"></div>
+
+<section id="results" hidden>
+  <div class="images">
+    <figure>
+      <img id="original" alt="Uploaded image">
+      <figcaption>Upload</figcaption>
+    </figure>
+    <figure>
+      <img id="overlay" alt="Skeleton drawn over the image">
+      <figcaption>Skeleton and silhouette<a id="overlay-download" download="skeleton.png">download PNG</a></figcaption>
+    </figure>
+    <figure>
+      <img id="silhouette" alt="Silhouette mask">
+      <figcaption>Silhouette<a id="silhouette-download" download="silhouette.png">download PNG</a></figcaption>
+    </figure>
+  </div>
+  <p id="notes"></p>
+  <div class="tables">
+    <div>
+      <h2>Landmarks</h2>
+      <table><thead><tr><th>Person</th><th>Landmark</th><th>x</th><th>y</th><th>Visible</th></tr></thead>
+        <tbody id="landmarks"></tbody></table>
+    </div>
+    <div>
+      <h2>Distances</h2>
+      <table><thead><tr><th>Person</th><th>Measure</th><th>Pixels</th><th>Ratio to torso</th></tr></thead>
+        <tbody id="measures"></tbody></table>
+    </div>
+  </div>
+  <p><a id="json-download" download="skeleton.json">Download the full result as JSON</a></p>
+</section>
+
+<script>
+  // Upload the image as the request body, show the drawn results, and keep the JSON for download.
+  const $ = (id) => document.getElementById(id);
+  let chosen = null;
+  let objectUrls = [];
+
+  function setStatus(text, isError = false) {
+    $('status').textContent = text;
+    $('status').className = isError ? 'error' : '';
+  }
+
+  function choose(file) {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setStatus('Choose an image file (PNG, JPEG, WebP, GIF or BMP).', true);
+      return;
+    }
+    chosen = file;
+    $('run').disabled = false;
+    $('original').src = urlFor(file);
+    analyse();
+  }
+
+  // Blob URLs are kept so they can be released when the next result replaces them.
+  function urlFor(blob) {
+    const url = URL.createObjectURL(blob);
+    objectUrls.push(url);
+    return url;
+  }
+
+  function cell(text, className) {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (className) td.className = className;
+    return td;
+  }
+
+  function row(cells, className) {
+    const tr = document.createElement('tr');
+    if (className) tr.className = className;
+    cells.forEach((c) => tr.appendChild(c));
+    return tr;
+  }
+
+  function show(data) {
+    objectUrls.forEach((u) => URL.revokeObjectURL(u));
+    objectUrls = [];
+    $('overlay').src = data.overlay_png;
+    $('silhouette').src = data.silhouette_png;
+    $('overlay-download').href = data.overlay_png;
+    $('silhouette-download').href = data.silhouette_png;
+    $('json-download').href = urlFor(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    $('notes').textContent = data.notes.join(' ');
+
+    const landmarks = $('landmarks');
+    const measures = $('measures');
+    landmarks.replaceChildren();
+    measures.replaceChildren();
+    for (const person of data.people) {
+      for (const lm of person.landmarks) {
+        const guessed = lm.visibility < 0.5;
+        landmarks.appendChild(row([
+          cell(String(person.index + 1)),
+          cell(lm.name),
+          cell(lm.x.toFixed(1), 'num'),
+          cell(lm.y.toFixed(1), 'num'),
+          cell(guessed ? 'guess' : lm.visibility.toFixed(2), guessed ? 'guessed' : 'num'),
+        ]));
+      }
+      for (const [name, px] of Object.entries(person.measurements.pixels)) {
+        const ratio = person.measurements.ratios_to_torso[name];
+        measures.appendChild(row([
+          cell(String(person.index + 1)),
+          cell(name),
+          cell(px === null ? '-' : px.toFixed(1), 'num'),
+          cell(ratio === null ? '-' : ratio.toFixed(3), 'num'),
+        ]));
+      }
+    }
+    if (data.people.length === 0) {
+      landmarks.appendChild(row([cell('No person found in this image.')]));
+    }
+    $('results').hidden = false;
+  }
+
+  async function analyse() {
+    if (!chosen) return;
+    const query = new URLSearchParams({ poses: $('poses').value, confidence: $('confidence').value });
+    $('run').disabled = true;
+    setStatus('Working on the CPU. The first image after start takes a little longer.');
+    try {
+      const res = await fetch('/analyze?' + query, {
+        method: 'POST',
+        headers: { 'Content-Type': chosen.type },
+        body: chosen,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      show(data);
+      setStatus(`Done in ${data.seconds} s.`);
+    } catch (err) {
+      setStatus(err.message, true);
+    } finally {
+      $('run').disabled = false;
+    }
+  }
+
+  $('file').addEventListener('change', (e) => choose(e.target.files[0]));
+  $('run').addEventListener('click', analyse);
+  $('drop').addEventListener('dragover', (e) => { e.preventDefault(); $('drop').classList.add('over'); });
+  $('drop').addEventListener('dragleave', () => $('drop').classList.remove('over'));
+  $('drop').addEventListener('drop', (e) => {
+    e.preventDefault();
+    $('drop').classList.remove('over');
+    choose(e.dataTransfer.files[0]);
+  });
+</script>
+</body>
+</html>

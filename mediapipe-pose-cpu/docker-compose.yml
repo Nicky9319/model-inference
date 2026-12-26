@@ -1,0 +1,9 @@
+services:
+  mediapipe-pose:
+    build: .
+    image: model-inference/mediapipe-pose-cpu:local
+    container_name: mediapipe-pose-cpu
+    restart: unless-stopped
+    ports:
+      # Open http://127.0.0.1:8085 to upload an image. Bound to this machine only: the page has no sign-in.
+      - "127.0.0.1:${POSE_PORT:-8085}:8800"
