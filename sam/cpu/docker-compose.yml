@@ -1,0 +1,14 @@
+name: sam-cpu
+services:
+  sam:
+    build:
+      context: ..
+      dockerfile: cpu/Dockerfile
+    image: model-inference/sam-cpu:local
+    container_name: sam-cpu
+    mem_limit: 4g
+    cpus: 8
+    environment:
+      THREADS: "8"
+    ports:
+      - "127.0.0.1:8190:8800"   # backend only; the page is served on 8090 by web/ui.py, see ../start.sh

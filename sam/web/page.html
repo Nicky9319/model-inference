@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAM lab</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light; --bg: #f4f6fa; --card: #fff; --ink: #172033; --soft: #5d6880; --line: #dfe4ee; --accent: #2f6bff; --tint: #eaf0ff; --gpu: #7c3aed; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  body.over { outline: 4px dashed var(--accent); outline-offset: -8px; }
+  header { padding: 14px 22px; border-bottom: 1px solid var(--line); background: var(--card); display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 19px; }
+  header span, .hint, small { color: var(--soft); }
+  .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 18px; padding: 18px 22px; align-items: start; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  h2 { margin: 12px 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); }
+  h2:first-child { margin-top: 0; }
+  .model { display: flex; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 8px; border: 1px solid transparent; }
+  .model.on { background: var(--tint); border-color: var(--accent); }
+  .model label { flex: 1; display: flex; gap: 8px; align-items: center; cursor: pointer; min-width: 0; }
+  .model small { display: block; font-size: 12px; }
+  .model.off label { opacity: .5; cursor: default; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; flex: none; }
+  .seg button { border: 0; border-radius: 0; color: var(--soft); padding: 3px 9px; font-size: 12px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .seg button.on[data-device=gpu] { background: var(--gpu); }
+  .badge { font-size: 11px; font-weight: 600; border-radius: 6px; padding: 3px 7px; background: var(--gpu); color: #fff; flex: none; }
+  button { font: inherit; padding: 6px 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; padding: 8px 28px; }
+  button:disabled { opacity: .4; cursor: default; }
+  input[type=text] { font: inherit; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; min-width: 260px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 10px; }
+  #empty { border: 2px dashed var(--line); border-radius: 12px; height: 300px; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; }
+  #empty:hover, #empty:focus-visible { border-color: var(--accent); background: var(--tint); }
+  #stage { display: block; margin: 0 auto; max-width: 100%; max-height: 62vh; border: 1px solid var(--line); border-radius: 8px; cursor: crosshair; touch-action: none; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
+  @media (min-width: 1300px) { main { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } .input { position: sticky; top: 12px; } }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-bottom: 12px; }
+  .choice { display: inline-flex; align-items: center; gap: 6px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 14px; align-items: start; }
+  .placeholder { border: 2px dashed var(--line); border-radius: 12px; padding: 60px 20px; text-align: center; color: var(--soft); }
+  .card h3 { margin: 0 0 8px; font-size: 15px; }
+  .card canvas { display: block; width: 100%; height: auto; max-height: 72vh; object-fit: contain; border-radius: 6px; border: 1px solid var(--line); cursor: zoom-in; }
+  .checks { background: repeating-conic-gradient(#e3e7ef 0 25%, #fff 0 50%) 0 0 / 20px 20px; }
+  .summary { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin: 8px 0 4px; }
+  .card dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 12px; margin: 8px 0 0; font-size: 13px; }
+  .card dt { color: var(--soft); } .card dd { margin: 0; }
+  details summary { cursor: pointer; color: var(--soft); font-size: 13px; }
+  dialog { width: 96vw; height: 94vh; max-width: none; max-height: none; padding: 14px; border: 0; border-radius: 12px; }
+  dialog[open] { display: flex; flex-direction: column; gap: 10px; }
+  dialog::backdrop { background: #0b1020cc; }
+  dialog .toolbar { margin: 0; }
+  dialog h3 { margin: 0; font-size: 16px; flex: 1; }
+  dialog canvas { flex: 1; min-height: 0; width: 100%; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; }
+  .error { color: #b42318; overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+</style>
+
+<header><h1>SAM lab</h1><span>Click a part of a drawing and compare what each model selects.</span></header>
+
+<div class="layout">
+  <aside class="panel" id="list">Loading models…</aside>
+
+  <main>
+    <div class="panel input">
+      <div id="empty" tabindex="0"><b>Drop, paste (Ctrl+V) or click to choose an image</b><span class="hint">PNG, JPEG, SVG and other picture formats</span></div>
+      <canvas id="stage" hidden></canvas>
+      <input type="file" id="file" accept="image/*,.svg" hidden>
+      <p class="hint" id="help" hidden>Click: include this. Right-click or Shift+click: exclude this. Drag: box around a part.</p>
+      <div class="row">
+        <label>Text prompt <input type="text" id="text" maxlength="200" placeholder="e.g. straw hat, then press Enter"></label>
+        <span class="hint">Only FastSAM and SAM 3 read text, and then they ignore clicks and boxes.</span>
+      </div>
+      <div class="row">
+        <button class="primary" id="go" disabled>Run</button>
+        <button id="undo" disabled>Undo</button>
+        <button id="clear" disabled>Clear prompts</button>
+        <button id="choose">Choose image</button>
+        <label><input type="checkbox" id="auto" checked> Run on each click (CPU only)</label>
+      </div>
+      <p class="hint" id="status" style="margin-bottom:0">Add an image.</p>
+    </div>
+    <section>
+      <div class="toolbar panel" id="viewBar"></div>
+      <div class="grid" id="results"></div>
+      <div class="placeholder" id="placeholder">Results appear here.</div>
+    </section>
+  </main>
+</div>
+
+<dialog id="viewer">
+  <div class="toolbar"><h3 id="viewerTitle"></h3><span id="viewerBar" class="toolbar"></span>
+    <button id="prev" title="Left arrow">◀</button><button id="next" title="Right arrow">▶</button><button id="close">Close (Esc)</button></div>
+  <canvas id="big"></canvas>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+};
+const load = src => new Promise((done, fail) => { const i = new Image(); i.onload = () => done(i); i.onerror = () => fail(new Error("not a readable image")); i.src = src; });
+const MAX_SIDE = 2048, SVG_SIDE = 1344, COLOURS = ["#e600c8", "#1f77e6", "#12a150", "#f59f00", "#9c36b5", "#0c8599"];
+let models = [], picture = null, prompts = [], drag = null, busy = false, again = false, version = 0;
+let views = [], open = 0;  // results on screen, and the one in the full-screen viewer
+const picked = new Set(["edgesam"]), device = {};
+
+// ---- models ----
+const usable = (m, d) => m.available && (d === "cpu" ? m.cpu && m.cpu_up : true);
+const chosen = () => models.filter(m => picked.has(m.key) && usable(m, device[m.key]));
+const size = mb => mb >= 1000 ? (mb / 1000).toFixed(1) + " GB" : mb + " MB";
+
+function listModels() {
+  const list = $("list");
+  list.replaceChildren();
+  let group = "";
+  for (const m of models) {
+    if (m.group !== group) list.append(el("h2", group = m.group));
+    const on = device[m.key], row = el("div", undefined, "model"), label = el("label"), box = el("input"), name = el("span", m.label);
+    box.type = "checkbox";
+    box.disabled = !usable(m, on);
+    box.checked = !box.disabled && picked.has(m.key);
+    box.onchange = () => { picked[box.checked ? "add" : "delete"](m.key); listModels(); };
+    const state = !m.available ? "needs Hugging Face access" : on === "cpu" ? (m.cpu_up ? "ready" : "CPU service is not running") : m.cached ? "ready" : "downloads on first run";
+    name.append(el("small", `${m.params}M · ${size(m.file_mb)} · ${state}`));
+    if (m.text) name.querySelector("small").append(" · reads text");
+    name.title = `Licence: ${m.licence}`;
+    row.classList.toggle("on", box.checked);
+    row.classList.toggle("off", box.disabled);
+    label.append(box, name);
+    row.append(label);
+    if (!m.cpu) row.append(el("span", "GPU only", "badge"));
+    else {
+      const seg = el("span", undefined, "seg");
+      for (const d of ["cpu", "gpu"]) {
+        const button = el("button", d.toUpperCase(), on === d ? "on" : "");
+        button.type = "button"; button.dataset.device = d; button.disabled = !usable(m, d);
+        button.onclick = () => { device[m.key] = d; listModels(); };
+        seg.append(button);
+      }
+      row.append(seg);
+    }
+    list.append(row);
+  }
+  ready();
+}
+
+fetch("/models").then(r => r.json()).then(data => {
+  models = data;
+  for (const m of models) device[m.key] = m.cpu && m.cpu_up ? "cpu" : "gpu";
+  listModels();
+}).catch(error => $("list").textContent = "Could not load the models: " + error.message);
+
+const hasText = () => $("text").value.trim();
+
+function ready() {
+  const count = chosen().length, prompted = prompts.length || hasText();
+  const readable = prompts.length || chosen().some(m => m.text);  // text alone needs a model that reads it
+  $("go").disabled = busy || !picture || !count || !prompted || !readable;
+  $("undo").disabled = $("clear").disabled = !prompts.length;
+  if (!busy) $("status").textContent = !picture ? "Add an image." : !count ? "Tick at least one model." : !prompted ? "Click the image, drag a box or type a prompt." : !readable ? "To use text, tick FastSAM-s or FastSAM-x." : `${count} model${count > 1 ? "s" : ""} selected.`;
+}
+
+// ---- image ----
+async function take(file) {
+  if (!file) return;
+  const svg = file.type === "image/svg+xml" || /\.svg$/i.test(file.name);
+  if (!svg && !file.type.startsWith("image/")) return void ($("status").textContent = "That is not an image.");
+  const url = URL.createObjectURL(svg ? new Blob([file], { type: "image/svg+xml" }) : file);
+  try {
+    const image = await load(url);
+    const width = image.naturalWidth || SVG_SIDE, height = image.naturalHeight || SVG_SIDE;
+    const longest = Math.max(width, height);
+    const scale = longest > MAX_SIDE ? MAX_SIDE / longest : svg && longest < SVG_SIDE ? SVG_SIDE / longest : 1;
+    const canvas = el("canvas");
+    canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
+    const g = canvas.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, canvas.width, canvas.height);  // transparent drawings need paper
+    g.drawImage(image, 0, 0, canvas.width, canvas.height);
+    picture = { canvas, data: canvas.toDataURL("image/png").split(",")[1] };
+    version++;
+    prompts = []; clearResults();
+    $("empty").hidden = true; $("stage").hidden = $("help").hidden = false;
+    drawStage(); ready();
+  } catch (error) {
+    $("status").textContent = "Could not open that file: " + error.message;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+$("empty").onclick = $("choose").onclick = () => $("file").click();
+$("empty").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
+$("file").onchange = () => { take($("file").files[0]); $("file").value = ""; };
+document.ondragover = e => { e.preventDefault(); document.body.classList.add("over"); };
+document.ondragleave = e => { if (!e.relatedTarget) document.body.classList.remove("over"); };
+document.ondrop = e => { e.preventDefault(); document.body.classList.remove("over"); take(e.dataTransfer.files[0]); };
+document.onpaste = e => {
+  const file = e.clipboardData.files[0];
+  const text = e.clipboardData.getData("text/plain").trim();
+  if (file) take(file);
+  else if (/^(<\?xml|<!DOCTYPE svg|<svg)/i.test(text)) take(new File([text], "pasted.svg", { type: "image/svg+xml" }));
+  else if (e.target !== $("text")) $("status").textContent = "The clipboard has no image in it.";
+};
+
+// ---- prompts ----
+function drawStage() {
+  const stage = $("stage"), g = stage.getContext("2d");
+  stage.width = picture.canvas.width; stage.height = picture.canvas.height;
+  g.drawImage(picture.canvas, 0, 0);
+  const unit = Math.max(stage.width, stage.height) / 200;
+  g.lineWidth = unit / 2;
+  for (const p of drag && drag.box ? prompts.concat({ box: drag.box }) : prompts) {
+    if (p.box) {
+      const [x0, y0, x1, y1] = p.box;
+      g.strokeStyle = "#2f6bff"; g.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    } else {
+      g.fillStyle = p.point[2] ? "#12a150" : "#e6261f"; g.strokeStyle = "#fff";
+      g.beginPath(); g.arc(p.point[0], p.point[1], unit, 0, 7); g.fill(); g.stroke();
+    }
+  }
+}
+
+function position(e) {
+  const stage = $("stage"), rect = stage.getBoundingClientRect();
+  const clamp = (v, max) => Math.round(Math.min(Math.max(v, 0), max));
+  return [clamp((e.clientX - rect.left - stage.clientLeft) * stage.width / stage.clientWidth, stage.width),
+          clamp((e.clientY - rect.top - stage.clientTop) * stage.height / stage.clientHeight, stage.height)];
+}
+
+$("stage").oncontextmenu = e => e.preventDefault();
+$("stage").onpointerdown = e => {
+  if (e.button === 1) return;
+  e.target.setPointerCapture(e.pointerId);
+  drag = { from: position(e), x: e.clientX, y: e.clientY, exclude: e.button === 2 || e.shiftKey };
+};
+$("stage").onpointermove = e => {
+  if (!drag || drag.exclude || Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+  const to = position(e), [x, y] = drag.from;
+  drag.box = [Math.min(x, to[0]), Math.min(y, to[1]), Math.max(x, to[0]), Math.max(y, to[1])];
+  drawStage();
+};
+$("stage").onpointercancel = () => { drag = null; drawStage(); };
+$("stage").onpointerup = () => {
+  if (!drag) return;
+  if (drag.box) prompts = prompts.filter(p => !p.box).concat({ box: drag.box });  // one box at a time
+  else prompts.push({ point: [...drag.from, drag.exclude ? 0 : 1] });
+  drag = null;
+  changed();
+};
+
+function changed() {
+  version++;
+  drawStage(); ready();
+  const run = chosen();
+  if ($("auto").checked && prompts.length && run.length && run.every(m => device[m.key] === "cpu")) start();
+}
+$("undo").onclick = () => { prompts.pop(); changed(); };
+$("clear").onclick = () => { prompts = []; clearResults(); changed(); };
+$("text").oninput = ready;
+$("text").onkeydown = e => { if (e.key === "Enter" && !$("go").disabled) start(); };
+
+// ---- viewing ----
+const CHOICES = { show: [["highlight", "Highlight"], ["cutout", "Cut-out"], ["mask", "Mask"]],
+                  zoom: [["image", "Whole image"], ["drawing", "Drawing"], ["selection", "Selection"]] };
+const look = { show: "highlight", zoom: "drawing" };
+
+function choiceBars() {
+  for (const bar of [$("viewBar"), $("viewerBar")]) {
+    bar.replaceChildren();
+    for (const [key, title] of [["show", "Show"], ["zoom", "Zoom to"]]) {
+      const choice = el("span", undefined, "choice"), seg = el("span", undefined, "seg");
+      for (const [value, label] of CHOICES[key]) {
+        const button = el("button", label, look[key] === value ? "on" : "");
+        button.type = "button";
+        button.onclick = () => { look[key] = value; choiceBars(); redraw(); };
+        seg.append(button);
+      }
+      choice.append(el("span", title, "hint"), seg);
+      bar.append(choice);
+    }
+  }
+}
+
+// The smallest rectangle holding every pixel that passes, with a margin; the whole image if none does.
+function bounds(source, passes) {
+  const { width, height } = source, c = el("canvas");
+  c.width = width; c.height = height;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(source, 0, 0);
+  const data = g.getImageData(0, 0, width, height).data;
+  let x0 = width, y0 = height, x1 = -1, y1 = -1;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    if (!passes(data, (y * width + x) * 4)) continue;
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  if (x1 < 0) return [0, 0, width, height];
+  const pad = Math.round(Math.max(x1 - x0, y1 - y0) * .05) + 4;
+  x0 = Math.max(x0 - pad, 0); y0 = Math.max(y0 - pad, 0);
+  return [x0, y0, Math.min(x1 + pad + 1, width) - x0, Math.min(y1 + pad + 1, height) - y0];
+}
+
+// Turns the model's black and white masks into see-through layers, and finds what to zoom to.
+function prepare(image, masks) {
+  const all = el("canvas");
+  all.width = image.width; all.height = image.height;
+  const union = all.getContext("2d");
+  const layers = masks.map(mask => {
+    const layer = el("canvas");
+    layer.width = image.width; layer.height = image.height;
+    const l = layer.getContext("2d", { willReadFrequently: true });
+    l.drawImage(mask, 0, 0, layer.width, layer.height);
+    const pixels = l.getImageData(0, 0, layer.width, layer.height);
+    for (let p = 0; p < pixels.data.length; p += 4) pixels.data[p + 3] = pixels.data[p];  // white means selected
+    l.putImageData(pixels, 0, 0);
+    union.drawImage(layer, 0, 0);
+    return layer;
+  });
+  const ink = bounds(image, (d, p) => d[p] + d[p + 1] + d[p + 2] < 720);
+  return { image, layers, union: all, drawing: ink,
+           selection: masks.length ? bounds(all, (d, p) => d[p + 3] > 127) : ink };
+}
+
+function recoloured(layer, paint) {
+  const c = el("canvas");
+  c.width = layer.width; c.height = layer.height;
+  const g = c.getContext("2d");
+  g.drawImage(layer, 0, 0);
+  g.globalCompositeOperation = "source-in";
+  paint(g, c);
+  return c;
+}
+
+function render(view, canvas, show = look.show, zoom = look.zoom) {
+  const { image, layers } = view, whole = [0, 0, image.width, image.height];
+  const full = el("canvas");
+  full.width = image.width; full.height = image.height;
+  const g = full.getContext("2d");
+  if (show === "cutout") g.drawImage(recoloured(view.union, c => c.drawImage(image, 0, 0)), 0, 0);
+  else if (show === "mask") {
+    g.fillStyle = "#000"; g.fillRect(0, 0, full.width, full.height);
+    g.drawImage(recoloured(view.union, (c, l) => { c.fillStyle = "#fff"; c.fillRect(0, 0, l.width, l.height); }), 0, 0);
+  } else {
+    g.drawImage(image, 0, 0);
+    if (layers.length) {  // fade what was not selected, then tint what was
+      g.fillStyle = "rgba(255,255,255,.72)"; g.fillRect(0, 0, full.width, full.height);
+      g.drawImage(recoloured(view.union, c => c.drawImage(image, 0, 0)), 0, 0);
+      layers.forEach((layer, i) => {
+        g.globalAlpha = .45;
+        g.drawImage(recoloured(layer, (c, l) => { c.fillStyle = COLOURS[i % COLOURS.length]; c.fillRect(0, 0, l.width, l.height); }), 0, 0);
+        g.globalAlpha = 1;
+      });
+    }
+  }
+  const [x, y, w, h] = zoom === "image" ? whole : view[zoom];
+  canvas.width = w; canvas.height = h;
+  canvas.getContext("2d").drawImage(full, x, y, w, h, 0, 0, w, h);
+  canvas.classList.toggle("checks", show === "cutout");
+}
+
+function showBig(index) {
+  open = (index + views.length) % views.length;
+  $("viewerTitle").textContent = `${views[open].title} (${open + 1} of ${views.length})`;
+  $("prev").disabled = $("next").disabled = views.length < 2;
+  render(views[open], $("big"));
+  if (!$("viewer").open) $("viewer").showModal();
+}
+
+function redraw() {
+  views.forEach(v => render(v, v.canvas));
+  if ($("viewer").open) showBig(open);
+}
+
+function clearResults() {
+  views = [];
+  $("results").replaceChildren();
+  $("placeholder").hidden = false;
+}
+
+$("prev").onclick = () => showBig(open - 1);
+$("next").onclick = () => showBig(open + 1);
+$("close").onclick = () => $("viewer").close();
+$("viewer").onkeydown = e => { if (e.key === "ArrowLeft") showBig(open - 1); if (e.key === "ArrowRight") showBig(open + 1); };
+choiceBars();
+
+// ---- running ----
+function facts(data, waited) {
+  const s = data.stats, list = [];
+  if ("encode_seconds" in s) list.push(["Encode image", s.embedding_reused ? "reused from last click" : s.encode_seconds + " s"], ["Decode prompts", s.decode_seconds + " s"]);
+  else list.push(["Model time", s.total_seconds + " s"]);
+  list.push(["Waited", waited + " s"], ["Load model", s.load_seconds + " s" + (s.loaded_now ? "" : " (already loaded)")],
+    [s.gpu ? "Peak GPU memory" : "Peak process RAM", s.peak_memory_mb + " MB"], ["Parameters", s.parameters_millions + "M"],
+    ["Score", data.scores.join(", ") || "nothing found"]);
+  if (s.gpu) list.push(["GPU", s.gpu]);
+  return list;
+}
+
+async function start() {
+  if (busy) { again = true; return; }
+  const run = chosen().map(m => ({ m, on: device[m.key] }));
+  if (!picture || !run.length) return;
+  const body = JSON.stringify({ image: picture.data, points: prompts.filter(p => p.point).map(p => p.point),
+    box: prompts.find(p => p.box)?.box, text: hasText() || "" });
+  const image = picture.canvas, asked = version, out = $("results");
+  busy = true; ready();
+  const cards = run.map(({ m, on }) => {
+    const card = el("div", undefined, "panel card");
+    card.append(el("h3", `${m.label} · ${on.toUpperCase()}`), el("p", "Waiting…", "hint"));
+    return card;
+  });
+  views = [];
+  out.replaceChildren(...cards);
+  $("placeholder").hidden = true;
+  if (!matchMedia("(min-width: 1300px)").matches) out.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  let failures = 0;
+  for (const [index, { m, on }] of run.entries()) {
+    if (asked !== version && again) break;  // the prompts changed: start over with the new ones
+    const card = cards[index], note = card.querySelector("p");
+    $("status").textContent = `Running ${m.label} on ${on.toUpperCase()} (${index + 1} of ${run.length})` + (on === "gpu" ? "… a cold GPU can take a minute or more." : "…");
+    if (!m.text && !prompts.length) { note.textContent = "Skipped: this model cannot read text. Click or draw a box for it."; continue; }
+    note.textContent = "Running…";
+    try {
+      const began = performance.now();
+      const response = await fetch(`/segment?model=${m.key}&device=${on}`, { method: "POST", body });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      const waited = ((performance.now() - began) / 1000).toFixed(2);
+      m.cached = true;
+      const view = prepare(image, await Promise.all(data.masks.map(load)));
+      view.canvas = el("canvas");
+      view.title = `${m.label} · ${on.toUpperCase()}`;
+      const summary = el("div", undefined, "summary"), details = el("details"), stats = el("dl");
+      const t = data.stats, seconds = "total_seconds" in t ? t.total_seconds : +(t.encode_seconds + t.decode_seconds).toFixed(3);
+      summary.append(el("span", data.masks.length ? `${seconds} s · ${t.peak_memory_mb} MB ${t.gpu ? "GPU" : "RAM"} · score ${data.scores.join(", ")}` : "Nothing found."));
+      for (const [name, value] of facts(data, waited)) stats.append(el("dt", name), el("dd", value));
+      details.append(el("summary", "Details"), stats);
+      const save = el("button", "Save cut-out");
+      save.disabled = !data.masks.length;
+      save.onclick = () => {
+        const out = el("canvas"), link = el("a");
+        render(view, out, "cutout", "image");
+        link.download = `${m.key}-cutout.png`; link.href = out.toDataURL("image/png"); link.click();
+      };
+      summary.append(save);
+      note.replaceWith(view.canvas, summary, details);
+      const at = views.push(view) - 1;
+      view.canvas.title = "Open full screen";
+      view.canvas.onclick = () => showBig(at);
+      render(view, view.canvas);
+    } catch (error) {
+      failures++;
+      note.className = "error";
+      note.textContent = "Failed: " + error.message;
+    }
+  }
+  busy = false;
+  listModels();
+  if (again) { again = false; if (prompts.length || hasText()) return start(); }
+  if (failures) $("status").textContent = `Done, ${failures} of ${run.length} failed.`;
+}
+$("go").onclick = start;
+</script>
+</html>
