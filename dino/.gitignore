@@ -1,0 +1,5 @@
+.env
+weights/
+data/
+results/
+__pycache__/

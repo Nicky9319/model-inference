@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DINO lab</title>
+<style>
+  :root { color-scheme: light; --bg: #f4f6fa; --card: #fff; --ink: #172033; --soft: #5d6880; --line: #dfe4ee; --accent: #2f6bff; --tint: #eaf0ff; --gpu: #7c3aed; --warn: #a15c00; --warnbg: #fff3da; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 14px 22px; border-bottom: 1px solid var(--line); background: var(--card); display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 19px; }
+  header span, .hint { color: var(--soft); }
+  .layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 18px; padding: 18px 22px; align-items: start; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  aside { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+  @media (max-width: 900px) { aside { position: static; max-height: none; } }
+  h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); }
+  h2:not(:first-child) { margin-top: 14px; }
+  .model { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; }
+  .model.on { background: var(--tint); border-color: var(--accent); }
+  .model label { flex: 1; display: flex; gap: 8px; align-items: center; cursor: pointer; min-width: 0; }
+  .model small { display: block; color: var(--soft); }
+  .model.off label { opacity: .5; cursor: default; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; flex: none; }
+  .seg button { border: 0; border-radius: 0; background: var(--card); color: var(--soft); padding: 3px 9px; font-size: 12px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .seg button.on[data-device=gpu] { background: var(--gpu); }
+  .seg button:disabled { opacity: .35; cursor: default; }
+  .badge { font-size: 11px; font-weight: 600; border-radius: 6px; padding: 3px 7px; background: var(--gpu); color: #fff; flex: none; }
+  .note { background: var(--warnbg); color: var(--warn); border-radius: 8px; padding: 7px 10px; margin: 8px 0; font-size: 13px; }
+  button { font: inherit; padding: 7px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; padding: 9px 30px; }
+  button:disabled { opacity: .45; cursor: default; }
+  select, input { font: inherit; accent-color: var(--accent); }
+  select { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; }
+  .drops { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .drop { position: relative; border: 2px dashed var(--line); border-radius: 12px; height: 250px; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; background: var(--card); text-align: center; padding: 8px; }
+  .drop:hover, .drop.over, .drop:focus-visible { border-color: var(--accent); background: var(--tint); }
+  .drop img { max-width: 100%; max-height: 100%; background: #fff; border-radius: 6px; }
+  .drop b { font-size: 16px; }
+  .drop.selected { border: 2px solid var(--accent); box-shadow: 0 0 0 3px #2f6bff33; }
+  .drop img { min-height: 0; flex: 1; object-fit: contain; }
+  .drop .upload { margin-top: 8px; padding: 4px 18px; background: var(--accent); border-color: var(--accent); color: #fff; }
+  .drop .tag { position: absolute; top: 8px; left: 10px; font-weight: 700; color: var(--soft); }
+  .drop .clear { position: absolute; top: 6px; right: 6px; padding: 1px 9px; }
+  nav { display: flex; gap: 4px; margin: 16px 0 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 4px; }
+  nav button { flex: 1; border: 0; background: none; color: var(--soft); }
+  nav button.on { background: var(--accent); color: #fff; font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 10px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--soft); font-weight: 600; }
+  .scroll { overflow-x: auto; }
+  .card { margin-top: 14px; min-width: 0; }
+  .card h3, .results h3 { margin: 0 0 8px; font-size: 15px; }
+  canvas, .card canvas { width: 100%; border-radius: 6px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(330px, calc((100% - 28px) / 3)), 1fr)); gap: 14px; }
+  .pair { display: flex; gap: 6px; } .pair img { min-width: 0; flex: 1; width: 100%; border-radius: 6px; background: #fff; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; }
+  .parts span { margin-right: 10px; white-space: nowrap; }
+  .results { margin-top: 14px; }
+  [hidden] { display: none !important; }
+</style>
+
+<header><h1>DINO lab</h1><span>Matching, segmentation and depth on your drawings. Pick models on the left, CPU or GPU for each.</span></header>
+
+<div class="layout">
+  <aside class="panel">
+    <div class="row" style="margin-top:0">
+      <button type="button" id="allCpu">All to CPU</button><button type="button" id="allGpu">All to GPU</button>
+    </div>
+    <div class="note" id="gpuNote"></div>
+    <div id="list"></div>
+  </aside>
+
+  <main>
+    <div class="drops">
+      <div class="drop" id="dropA" tabindex="0"><span class="tag">A</span><div class="inside"></div><button type="button" class="upload">Upload</button><input type="file" accept="image/*,.svg" hidden></div>
+      <div class="drop" id="dropB" tabindex="0"><span class="tag">B</span><div class="inside"></div><button type="button" class="upload">Upload</button><input type="file" accept="image/*,.svg" hidden></div>
+    </div>
+    <p class="hint">Click a box to select it, then press Ctrl+V to paste. Use Upload to choose a file, or drag an image anywhere on the page. <button type="button" id="swap">Swap A and B</button></p>
+
+    <nav>
+      <button data-tab="match" class="on">Feature matching</button>
+      <button data-tab="segment">Segmentation</button>
+      <button data-tab="hybrid">Hybrid</button>
+      <button data-tab="depth">Depth</button>
+    </nav>
+
+    <div class="panel">
+      <div class="row" style="margin-top:0">
+        <label><input type="checkbox" id="crop" checked> Crop to drawing</label>
+        <label>Detail <select id="size"><option value="224">fast (224)</option><option value="448" selected>normal (448)</option><option value="672">fine (672)</option></select></label>
+      </div>
+      <div class="row" data-only="match hybrid">
+        <label><input type="checkbox" id="lines"> Lines only</label>
+        <label><input type="checkbox" id="all"> All matches</label>
+        <label>Lines shown <input type="range" id="count" min="5" max="2500" value="40"> <b id="countOut">40</b></label>
+        <label>Minimum score <input type="range" id="score" min="0" max="0.95" step="0.05" value="0"> <b id="scoreOut">0</b></label>
+      </div>
+      <div class="row" data-only="segment hybrid" hidden>
+        <label>Regions <input type="range" id="parts" min="2" max="48" value="6"> <b id="partsOut">6</b></label>
+        <label data-only="segment" hidden><input type="checkbox" id="paint"> Colour lines only</label>
+        <span class="hint" data-only="segment" hidden>Regions are groups of similar patches; they have no names.</span>
+        <label data-only="hybrid" hidden><input type="checkbox" id="tint" checked> Show region colours</label>
+        <label data-only="hybrid" hidden><input type="checkbox" id="removed"> Show removed matches (red)</label>
+      </div>
+      <div class="row" data-only="depth" hidden>
+        <label><input type="checkbox" id="mask" checked> Colour the drawing only</label>
+        <span class="hint">Red is near, blue is far. Colours are relative to each picture, not distances.</span>
+      </div>
+      <div class="row" style="margin-bottom:0"><button class="primary" id="go" disabled>Run</button> <span class="hint" id="status">Loading models…</span></div>
+    </div>
+
+    <section class="results" data-only="match"></section>
+    <section class="results" data-only="segment" hidden></section>
+    <section class="results" data-only="hybrid" hidden></section>
+    <section class="results" data-only="depth" hidden></section>
+
+    <details class="panel card scroll" id="history" hidden>
+      <summary><b>Timing history</b> <span class="hint">all saved runs, typical (median) seconds</span></summary>
+      <table></table>
+    </details>
+  </main>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+};
+const load = src => new Promise(done => { const i = new Image(); i.onload = () => done(i); i.src = src; });
+const files = [null, null];
+let tab = "match", models = [], busy = false;
+const views = { match: [], hybrid: [] };
+const picked = { features: new Set(), depth: new Set() }, device = {};
+const W = 500, GAP = 20;
+const section = job => document.querySelector(`section[data-only="${job}"]`);
+
+// ---- models ----
+const isDepth = m => m.key.startsWith("d-");
+const kind = () => tab === "depth" ? "depth" : "features";
+const usable = (m, d) => !!(m.devices[d] && m.devices[d].available);
+const chosen = () => models.filter(m => picked[kind()].has(m.key) && isDepth(m) === (tab === "depth") && usable(m, device[m.key]));
+const GROUPS = { features: [["v3-", "DINOv3"], ["v2-", "DINOv2"]], depth: [["d-v3", "DINOv3 depth"], ["d-da", "Depth Anything V2"], ["d-nyu", "DINOv2 + DPT (indoor photos)"]] };
+
+function describe(m) {
+  const d = m.devices[device[m.key]];
+  if (!d) return "not available here";
+  if (!d.available) return "weights not downloaded";
+  return d.cached ? "ready" : "downloads on first run";
+}
+
+function listModels() {
+  const list = $("list");
+  list.replaceChildren();
+  for (const [prefix, title] of GROUPS[kind()]) {
+    const group = models.filter(m => m.key.startsWith(prefix));
+    if (!group.length) continue;
+    list.append(el("h2", title));
+    for (const m of group) {
+      const row = el("div", undefined, "model"), label = el("label"), box = el("input"), name = el("span", m.label);
+      box.type = "checkbox";
+      box.disabled = !usable(m, device[m.key]);
+      box.checked = !box.disabled && picked[kind()].has(m.key);
+      row.classList.toggle("on", box.checked);
+      row.classList.toggle("off", box.disabled);
+      box.onchange = () => { picked[kind()][box.checked ? "add" : "delete"](m.key); listModels(); };
+      name.append(el("small", describe(m)));
+      label.append(box, name);
+      row.append(label);
+      if (m.gpu_only) row.append(el("span", "GPU only", "badge"));
+      else {
+        const seg = el("span", undefined, "seg");
+        for (const d of ["cpu", "gpu"]) {
+          const button = el("button", d.toUpperCase(), device[m.key] === d ? "on" : "");
+          button.type = "button"; button.dataset.device = d; button.disabled = !usable(m, d);
+          button.title = usable(m, d) ? `Run on ${d.toUpperCase()}` : `${d.toUpperCase()} is not available`;
+          button.onclick = () => { device[m.key] = d; listModels(); };
+          seg.append(button);
+        }
+        row.append(seg);
+      }
+      list.append(row);
+    }
+  }
+  const gpuOnly = models.filter(m => m.gpu_only && isDepth(m) === (tab === "depth"));
+  $("gpuNote").hidden = !gpuOnly.length;
+  $("gpuNote").textContent = gpuOnly.map(m => `${m.label} runs on the GPU only (L40S, 48 GB): its weights are too large for the CPU. A cold start takes a few minutes.`).join(" ");
+  ready();
+}
+
+for (const [id, d] of [["allCpu", "cpu"], ["allGpu", "gpu"]]) $(id).onclick = () => {
+  for (const m of models) if (usable(m, d)) device[m.key] = d;
+  listModels();
+};
+
+function ready() {
+  const enough = tab === "match" || tab === "hybrid" ? files[0] && files[1] : files[0] || files[1];
+  const count = chosen().length;
+  $("go").disabled = busy || !enough || !count;
+  if (!busy && models.length) $("status").textContent = !enough ? (tab === "match" || tab === "hybrid" ? "Add images A and B." : "Add an image.") : !count ? "Tick at least one model." : `${count} model${count > 1 ? "s" : ""} selected.`;
+}
+
+fetch("/models").then(r => r.json()).then(data => {
+  models = data.models;
+  // Only the small models start on the CPU, to keep this machine free; the switch still allows the rest.
+  const small = ["v2-s", "v3-s", "d-da-s", "d-nyu-s"];
+  for (const m of models) device[m.key] = usable(m, "cpu") && (small.includes(m.key) || !usable(m, "gpu")) ? "cpu" : "gpu";
+  const first = keys => keys.find(k => models.some(m => m.key === k && usable(m, device[k])));
+  for (const [name, keys] of [["features", ["v3-s", "v2-s"]], ["depth", ["d-da-s"]]]) if (first(keys)) picked[name].add(first(keys));
+  listModels();
+}).catch(error => $("status").textContent = "Could not load the models: " + error.message);
+
+for (const button of document.querySelectorAll("nav button")) button.onclick = () => {
+  tab = button.dataset.tab;
+  for (const b of document.querySelectorAll("nav button")) b.classList.toggle("on", b === button);
+  for (const node of document.querySelectorAll("[data-only]")) node.hidden = !node.dataset.only.split(" ").includes(tab);
+  listModels();
+};
+
+// ---- images ----
+const boxes = [$("dropA"), $("dropB")];
+let selected = 0; // the box a paste goes into
+function select(slot) {
+  selected = slot;
+  boxes.forEach((box, i) => box.classList.toggle("selected", i === slot));
+}
+const isImage = file => file.type.startsWith("image/") || file.name.toLowerCase().endsWith(".svg");
+
+function show(slot) {
+  const inside = boxes[slot].querySelector(".inside");
+  inside.style.cssText = "display:contents";
+  if (!files[slot]) { inside.replaceChildren(el("b", `Image ${"AB"[slot]}`), el("div", "paste or drop here", "hint")); }
+  else {
+    const img = el("img"), clear = el("button", "✕", "clear");
+    img.src = files[slot].url; clear.type = "button"; clear.title = "Remove";
+    clear.onclick = e => { e.stopPropagation(); files[slot] = null; show(slot); ready(); };
+    inside.replaceChildren(img, clear);
+  }
+}
+
+function take(slot, file) {
+  if (!file || !isImage(file)) {
+    $("status").textContent = "That is not an image. To use a picture from a web page, copy the image and paste it.";
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    files[slot] = { url: reader.result, data: reader.result.split(",")[1] };
+    show(slot);
+    // Move on to the other box while it is still empty, so two pastes fill both.
+    select(files[1 - slot] ? slot : 1 - slot);
+    ready();
+  };
+  reader.readAsDataURL(file);
+}
+
+boxes.forEach((box, slot) => {
+  const input = box.querySelector("input");
+  show(slot);
+  box.onclick = box.onfocus = () => select(slot);
+  box.querySelector(".upload").onclick = () => input.click();
+  input.onclick = e => e.stopPropagation();
+  input.onchange = () => { if (input.files[0]) take(slot, input.files[0]); input.value = ""; };
+  box.ondragover = () => box.classList.add("over");
+  box.ondragleave = e => { if (!box.contains(e.relatedTarget)) box.classList.remove("over"); };
+  box.ondrop = e => { e.stopPropagation(); e.preventDefault(); box.classList.remove("over"); [...e.dataTransfer.files].slice(0, 2).forEach((f, i) => take(i ? 1 - slot : slot, f)); };
+});
+select(0);
+$("swap").onclick = () => { files.reverse(); show(0); show(1); ready(); };
+
+document.ondragover = e => e.preventDefault();
+document.ondrop = e => {
+  e.preventDefault();
+  const dropped = [...e.dataTransfer.files].slice(0, 2);
+  dropped.forEach((f, i) => take(dropped.length > 1 ? i : selected, f));
+};
+document.onpaste = e => {
+  const slot = selected;
+  const file = e.clipboardData.files[0];
+  const text = e.clipboardData.getData("text/plain").trim();
+  if (file) take(slot, file);
+  else if (/^(<\?xml|<!DOCTYPE svg|<svg)/i.test(text)) take(slot, new File([text], "pasted.svg", { type: "image/svg+xml" }));
+  else $("status").textContent = "The clipboard has no image in it.";
+};
+
+// ---- timing history (saved by ui.py) ----
+const HISTORY = [["Model", "model"], ["Device", "device"], ["Task", "job"], ["Detail", "size"], ["Images", "images"], ["Runs", "runs"],
+  ["Model time (s)", "inference_seconds"], ["Fastest", "fastest_seconds"], ["Slowest", "slowest_seconds"],
+  ["Load time (s)", "load_seconds"], ["Waited (s)", "waited_seconds"], ["Last run", "last"]];
+async function showHistory() {
+  const response = await fetch("/timings");
+  if (!response.ok) return;
+  const rows = await response.json(), table = $("history").querySelector("table");
+  table.replaceChildren();
+  const head = table.insertRow();
+  for (const [name] of HISTORY) head.append(el("th", name));
+  for (const entry of rows) {
+    const row = table.insertRow();
+    for (const [, key] of HISTORY) row.insertCell().textContent = entry[key] ?? "–";
+  }
+  $("history").hidden = !rows.length;
+}
+showHistory();
+
+// ---- running ----
+const EXTRA = { depth: [], segment: [], match: ["Mutual matches", "Image similarity"], hybrid: ["Matches", "Same region (kept)", "Removed"] };
+const COLUMNS = ["Model", "Device", "Parameters", "Model time (s)", "Total time (s)", "CPU time (s)", "Peak memory (MB)", "Load time (s)"];
+
+function addRow(table, job, label, on, data) {
+  const s = data.stats;
+  const cells = [label, on.toUpperCase(), s.parameters_millions + "M", s.inference_seconds, s.total_seconds, s.cpu_seconds,
+    s.peak_memory_mb, s.load_seconds + (s.loaded_now ? "" : " (already loaded)")];
+  if (job === "match") cells.push(data.mutual_matches, data.image_similarity);
+  if (job === "hybrid") {
+    const kept = data.matches.filter(m => m.same).length;
+    cells.push(data.matches.length, kept, data.matches.length - kept);
+  }
+  const row = table.insertRow();
+  for (const value of cells) row.insertCell().textContent = value;
+}
+
+function showPictures(card, sources) {
+  const pair = el("div", undefined, "pair");
+  for (const src of sources) { const img = el("img"); img.src = src; pair.append(img); }
+  card.append(pair);
+}
+
+function showRegions(card, data) {
+  const parts = el("p", undefined, "parts");
+  for (const part of data.parts) {
+    const item = el("span"), swatch = el("i", undefined, "swatch");
+    swatch.style.background = part.colour;
+    item.append(swatch, Math.round(part.share * 100) + "%");
+    parts.append(item);
+  }
+  showPictures(card, data.images);
+  card.append(parts);
+}
+
+$("go").onclick = async () => {
+  const job = tab, run = chosen().map(m => ({ model: m, on: device[m.key] }));
+  const body = JSON.stringify({ a: files[0]?.data, b: files[1]?.data });
+  const size = $("size").value;
+  const query = new URLSearchParams({ size, crop: $("crop").checked ? 1 : 0 });
+  if (job === "depth") query.set("mask", $("mask").checked ? 1 : 0);
+  else if (job === "segment") query.set("lines", $("paint").checked ? 1 : 0);
+  else { query.set("lines", $("lines").checked ? 1 : 0); query.set("all", $("all").checked ? 1 : 0); }
+  if (job === "segment" || job === "hybrid") query.set("parts", $("parts").value);
+
+  const out = section(job), summary = el("div", undefined, "panel scroll"), inputs = el("div", undefined, "panel card");
+  const cards = el("div", undefined, job === "segment" || job === "depth" ? "grid" : "");
+  const table = el("table"), head = table.insertRow();
+  for (const name of COLUMNS.concat(EXTRA[job])) head.append(el("th", name));
+  summary.append(table);
+  inputs.hidden = true;
+  out.replaceChildren(summary, inputs, cards);
+  if (job in views) views[job] = [];
+  busy = true; ready();
+  let failures = 0;
+  for (const [index, { model, on }] of run.entries()) {
+    const title = `${model.label} · ${on.toUpperCase()}`;
+    $("status").textContent = `Running ${title} (${index + 1} of ${run.length})` + (on === "gpu" ? ", a cold GPU takes a minute or more…" : "…");
+    const card = el("div", undefined, "panel card");
+    card.append(el("h3", title));
+    cards.append(card);
+    try {
+      query.set("model", model.key); query.set("device", on);
+      const response = await fetch(`/${job}?${query}`, { method: "POST", body });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      model.devices[on].cached = true;
+      addRow(table, job, model.label, on, data);
+      if (inputs.hidden) {
+        inputs.append(el("h3", `Images given to the model (${size} x ${size})`));
+        showPictures(inputs, data.inputs || data.images);
+        inputs.hidden = false;
+      }
+      if (job === "depth") showPictures(card, data.images);
+      else if (job === "segment") showRegions(card, data);
+      else await showMatches(card, data, job);
+    } catch (error) {
+      failures++;
+      card.append(el("p", "Failed: " + error.message));
+    }
+  }
+  busy = false; listModels();
+  showHistory();
+  $("status").textContent = failures ? `Done, ${failures} of ${run.length} failed.` : "Done.";
+};
+
+// ---- match lines ----
+async function showMatches(card, data, job) {
+  const view = { data, pictures: await Promise.all(data.images.map(load)), canvas: el("canvas"), shown: [] };
+  if (data.regions) view.tinted = await Promise.all(data.regions.map(load));
+  card.append(view.canvas);
+  views[job].push(view);
+  draw(view);
+  view.canvas.onmousemove = e => {
+    const scale = view.canvas.width / view.canvas.clientWidth;
+    const x = e.offsetX * scale, y = e.offsetY * scale;
+    let best = null, distance = 15;
+    for (const m of view.shown) {
+      for (const [px, py] of [[m.a[0] * W, m.a[1] * W], [W + GAP + m.b[0] * W, m.b[1] * W]]) {
+        const d = Math.hypot(px - x, py - y);
+        if (d < distance) { best = m; distance = d; }
+      }
+    }
+    draw(view, best);
+  };
+}
+
+// Strongest matches first, skipping ones that start next to a line already kept.
+function pick(data, matches) {
+  const min = +$("score").value, limit = +$("count").value, kept = [];
+  for (const spacing of [2.5, 1.5, 0]) {
+    for (const m of matches) {
+      if (kept.length >= limit) return kept;
+      if (m.score < min || kept.includes(m)) continue;
+      if (kept.every(k => Math.hypot(k.a[0] - m.a[0], k.a[1] - m.a[1]) * data.grid > spacing)) kept.push(m);
+    }
+  }
+  return kept;
+}
+
+function draw(view, only) {
+  const canvas = view.canvas, g = canvas.getContext("2d"), hybrid = !!view.tinted;
+  const pictures = hybrid && $("tint").checked ? view.tinted : view.pictures;
+  canvas.width = 2 * W + GAP; canvas.height = W;
+  g.drawImage(pictures[0], 0, 0, W, W);
+  g.drawImage(pictures[1], W + GAP, 0, W, W);
+  if (!only) {
+    const all = view.data.matches;
+    const kept = pick(view.data, hybrid ? all.filter(m => m.same) : all);
+    const dropped = hybrid && $("removed").checked ? pick(view.data, all.filter(m => !m.same)) : [];
+    view.shown = kept.concat(dropped);
+  }
+  for (const m of only ? [only] : view.shown) {
+    const a = [m.a[0] * W, m.a[1] * W], b = [W + GAP + m.b[0] * W, m.b[1] * W];
+    const removed = hybrid && !m.same;
+    // On the tinted pictures the kept lines are dark, so they stand out from the region colours.
+    const colour = removed ? "#e11d1d" : pictures === view.tinted ? "#111" : `hsl(${(m.a[1] * 300 + m.a[0] * 60) % 360} 85% 45%)`;
+    g.strokeStyle = g.fillStyle = colour;
+    g.lineWidth = only ? 3 : 1.5;
+    g.setLineDash(removed ? [7, 5] : []);
+    g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+    for (const p of [a, b]) { g.beginPath(); g.arc(...p, only ? 7 : 4, 0, 7); g.fill(); }
+    if (only) { g.font = "16px system-ui"; g.fillText("score " + m.score + (removed ? " (removed)" : ""), a[0] + 10, a[1] - 8); }
+  }
+}
+
+const redraw = () => [...views.match, ...views.hybrid].forEach(v => draw(v));
+$("tint").onchange = $("removed").onchange = redraw;
+for (const id of ["count", "score"]) $(id).oninput = () => { $(id + "Out").textContent = $(id).value; redraw(); };
+$("parts").oninput = () => { $("partsOut").textContent = $("parts").value; };
+</script>
+</html>

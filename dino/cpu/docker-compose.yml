@@ -1,0 +1,18 @@
+name: dino-cpu   # keeps the volume that holds the downloaded weights
+services:
+  dino:
+    build:
+      context: ..
+      dockerfile: cpu/Dockerfile
+    image: dino-cpu
+    ports:
+      - "127.0.0.1:8189:8800"   # backend only; the page is served on 8088 by ui.py, see ../start.sh
+    environment:
+      BACKEND_ONLY: "1"
+      HF_TOKEN: ${HF_TOKEN:-}   # only for the gated DINOv3 models
+      MODEL: ${MODEL:-}         # model preselected in the page; empty: the 86M one
+    volumes:
+      - models:/models
+      - ../weights:/weights/meta:ro   # Meta's DINOv3 files, see fetch_weights.py
+volumes:
+  models:

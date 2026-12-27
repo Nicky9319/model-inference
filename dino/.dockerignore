@@ -1,0 +1,5 @@
+*
+!core
+!cpu
+!web/page.html
+**/__pycache__
