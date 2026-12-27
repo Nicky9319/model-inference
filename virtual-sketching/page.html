@@ -57,6 +57,12 @@
     <input id="white" type="number" min="1" max="255" value="240" style="width:5em"></label>
   <label title="Same seed, picture and settings give the same start points. Leave empty for a new one each time.">Seed
     <input id="seed" type="number" min="0" placeholder="random" style="width:7em"></label>
+  <label id="startsBox" title="How many times the pen may be placed somewhere new. Empty = 10.">Start points
+    <input id="starts" type="number" min="1" max="100" placeholder="10" style="width:5em"></label>
+  <label title="Most strokes from one start point. Empty = the authors' value.">Max strokes each
+    <input id="perStart" type="number" min="1" max="2000" style="width:6em"></label>
+  <label id="penUpBox" title="Leave a start point after this many pen-up moves in a row. Higher keeps it searching longer. Empty = 12.">Give up after
+    <input id="penUp" type="number" min="1" max="200" placeholder="12" style="width:5em"> pen-ups</label>
   <button id="run" disabled>Draw again</button>
   <button id="stop" hidden>Stop</button>
   <strong id="status" role="status"></strong>
@@ -123,6 +129,8 @@
     $('hint').textContent = HINTS[task()];
     $('sizeBox').hidden = task() === 'face';
     $('whiteBox').hidden = task() !== 'clean';
+    $('startsBox').hidden = $('penUpBox').hidden = task() === 'face';
+    $('perStart').placeholder = { clean: 500, rough: 128, face: 100 }[task()];
   }
   document.querySelectorAll('[name=task]').forEach((r) => r.addEventListener('change', showTask));
   showTask();
@@ -235,7 +243,8 @@
     clearDrawing();
     $('status').textContent = 'Sending...';
     try {
-      const query = new URLSearchParams({ task: task(), max_side: $('size').value, white_point: $('white').value, seed: $('seed').value });
+      const query = new URLSearchParams({ task: task(), max_side: $('size').value, white_point: $('white').value, seed: $('seed').value,
+        starts: $('starts').value, per_start: $('perStart').value, pen_up: $('penUp').value });
       job = (await api('/run?' + query, { method: 'POST', headers: { 'X-UI': '1' }, body: current })).id;
       $('stop').hidden = false;
       if (next) cancel();

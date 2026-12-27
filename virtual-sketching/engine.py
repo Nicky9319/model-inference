@@ -115,11 +115,15 @@ def to_picture(canvas):
     return Image.fromarray(np.round((1.0 - np.clip(canvas, 0, 1)) * 255).astype(np.uint8), "L")
 
 
-def run(data, task, max_side=1024, white_point=240, seed=None, on_stroke=lambda count, canvas, difference: None):
+def run(data, task, max_side=1024, white_point=240, seed=None, starts_max=None,
+        per_start=None, pen_up_limit=None, on_stroke=lambda count, canvas, difference: None):
     """Draw one picture. Returns input/output PNG bytes, two SVG texts, the npz and timings."""
     if task not in TASKS:
         raise ValueError("unknown task")
     started = time.time()
+    rounds = starts_max or ROUNDS
+    per_start = per_start or (FACE_STROKES if task == "face" else STROKES_PER_ROUND[task])
+    pen_up_limit = pen_up_limit or ROUND_STOP
     seed = int(seed) if seed is not None else int.from_bytes(os.urandom(3), "big")
     np.random.seed(seed)
     clean.random.seed(seed)
@@ -157,17 +161,17 @@ def run(data, task, max_side=1024, white_point=240, seed=None, on_stroke=lambda 
             n, canvas[:height, :width], lambda: difference(canvas)))
         common = (counting, model, photos, cursors, size, eval_hps.max_seq_len)
         if task == "clean":
-            out = clean.sample(*common, [STROKES_PER_ROUND[task]] * ROUNDS, False, paste, ROUND_STOP, 0.95)
+            out = clean.sample(*common, [per_start] * rounds, False, paste, pen_up_limit, 0.95)
         elif task == "rough":
-            out = rough.sample(*common, [STROKES_PER_ROUND[task]] * ROUNDS, False, paste, ROUND_STOP, 0.3, 0.9)
+            out = rough.sample(*common, [per_start] * rounds, False, paste, pen_up_limit, 0.3, 0.9)
         else:
-            out = faces.sample(*common, FACE_STROKES, False, paste)
+            out = faces.sample(*common, per_start, False, paste)
 
         strokes = np.stack(out[0][0], axis=0)
         canvas = out[3][0]  # (size, size), 1.0 = ink
         starts = [cursors[0, 0, 0]]
         if task == "face":
-            lengths = [FACE_STROKES]
+            lengths = [per_start]
         else:
             starts += [c[0, 0] for c in out[5]]
             lengths = out[6]

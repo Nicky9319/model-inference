@@ -37,11 +37,11 @@ def work(job, data, options):
         if job["cancel"]:
             raise engine.Cancelled()
         job["steps"] = count
-        if count % 5 == 1:
+        if count % (5 if count <= 2000 else 50) == 1:
             value = difference()
             if value is not None:
                 job["curve"].append([count - 1, value])
-        if count % 20 == 1:  # the canvas holds the strokes before this one
+        if count % (20 if count <= 2000 else 200) == 1:  # the canvas holds the strokes before this one
             snapshot(count - 1, engine.to_picture(canvas))
 
     with BUSY:
@@ -77,6 +77,9 @@ def start(data, query):
         "max_side": int(query.get("max_side", 1024)),
         "white_point": int(query.get("white_point", 240)),
         "seed": int(query["seed"]) if query.get("seed") else None,
+        "starts_max": int(query["starts"]) if query.get("starts") else None,
+        "per_start": int(query["per_start"]) if query.get("per_start") else None,
+        "pen_up_limit": int(query["pen_up"]) if query.get("pen_up") else None,
     }
     if options["task"] not in engine.TASKS:
         raise ValueError("unknown task")
@@ -86,6 +89,9 @@ def start(data, query):
         raise ValueError("white point must be between 1 and 255")
     if options["seed"] is not None and not 0 <= options["seed"] < 2 ** 32:
         raise ValueError("seed must be between 0 and 4294967295")
+    for key, top in (("starts_max", 100), ("per_start", 2000), ("pen_up_limit", 200)):
+        if options[key] is not None and not 1 <= options[key] <= top:
+            raise ValueError("start points go up to 100, strokes each up to 2000, pen-up moves up to 200")
     job = {"state": "waiting", "steps": 0, "cancel": False, "started": None, "result": None, "error": None, "frames": [], "curve": []}
     key = uuid.uuid4().hex
     with LOCK:
