@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Depth lab</title>
+<style>
+  :root { --bg:#f4f6fa; --card:#fff; --ink:#172033; --soft:#5d6880; --line:#dfe4ee; --accent:#2f6bff; --tint:#eaf0ff; --gpu:#7c3aed; --warn:#a15c00; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f131c; --card:#171d29; --ink:#e8ecf5; --soft:#9aa5bd; --line:#2a3244; --accent:#5b8cff; --tint:#1d2942; --gpu:#a78bfa; --warn:#ffcc70; } }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font:14px/1.45 system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:14px 22px; border-bottom:1px solid var(--line); background:var(--card); display:flex; gap:14px; align-items:baseline; flex-wrap:wrap; }
+  h1 { margin:0; font-size:19px; } header span, .hint { color:var(--soft); }
+  .layout { display:grid; grid-template-columns:330px minmax(0,1fr); gap:18px; padding:18px 22px; align-items:start; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  aside { position:sticky; top:12px; max-height:calc(100vh - 24px); overflow:auto; }
+  @media (max-width:900px) { .layout { grid-template-columns:1fr; } aside { position:static; max-height:none; } }
+  h2 { margin:14px 0 6px; font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--soft); }
+  .model { display:flex; gap:8px; align-items:center; padding:5px 8px; border-radius:8px; border:1px solid transparent; }
+  .model.on { background:var(--tint); border-color:var(--accent); }
+  .model label { flex:1; display:flex; gap:8px; align-items:center; cursor:pointer; min-width:0; }
+  .model small { display:block; color:var(--soft); }
+  .model.off label { opacity:.5; cursor:default; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:7px; overflow:hidden; flex:none; }
+  .seg button { border:0; border-radius:0; padding:3px 9px; font-size:12px; color:var(--soft); }
+  .seg button.on { background:var(--accent); color:#fff; }
+  .seg button.on[data-device=gpu] { background:var(--gpu); }
+  .seg.big button { font-size:14px; padding:7px 14px; font-weight:600; }
+  .badge { font-size:11px; font-weight:600; border-radius:6px; padding:3px 7px; background:var(--gpu); color:#fff; flex:none; }
+  button { font:inherit; padding:7px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; padding:9px 30px; }
+  button:disabled { opacity:.4; cursor:default; }
+  select { font:inherit; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:4px 6px; }
+  input { accent-color:var(--accent); }
+  #drop { border:2px dashed var(--line); border-radius:12px; min-height:170px; display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:center; padding:12px; cursor:pointer; background:var(--card); text-align:center; }
+  #drop:hover, #drop:focus-visible, body.dragging #drop { border-color:var(--accent); background:var(--tint); }
+  .thumb { position:relative; } .thumb img { height:140px; max-width:220px; object-fit:contain; background:#fff; border-radius:8px; display:block; }
+  .thumb button { position:absolute; top:4px; right:4px; padding:0 8px; }
+  .row { display:flex; flex-wrap:wrap; gap:16px; align-items:center; margin:10px 0; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { border-bottom:1px solid var(--line); padding:6px 8px; text-align:right; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; } th { color:var(--soft); }
+  .scroll { overflow-x:auto; }
+  #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:14px; margin-top:14px; }
+  figure { margin:0; position:relative; } figure img { width:100%; border-radius:8px; background:#fff; display:block; cursor:crosshair; }
+  figcaption { display:flex; justify-content:space-between; gap:8px; font-size:12px; color:var(--soft); margin-top:4px; }
+  .dot { position:absolute; width:10px; height:10px; margin:-5px; border:2px solid #fff; outline:1px solid #000; border-radius:50%; pointer-events:none; }
+  .card h3 { margin:0 0 8px; font-size:15px; } .card .pair { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:10px; }
+  .wait { aspect-ratio:1; border:2px dashed var(--line); border-radius:8px; display:flex; align-items:center; justify-content:center; text-align:center; padding:12px; color:var(--soft); }
+  .bar { height:8px; width:160px; border-radius:4px; display:inline-block; background:linear-gradient(90deg,rgb(48,18,120),rgb(40,110,230),rgb(30,200,170),rgb(160,220,60),rgb(250,180,40),rgb(200,30,30)); }
+  .error { color:var(--warn); }
+</style>
+
+<header><h1>Depth lab</h1><span>Depth Anything V1, V2 and 3 next to the DINO depth heads. Pick models on the left.</span></header>
+
+<div class="layout">
+  <aside class="panel">
+    <div class="row" style="margin-top:0"><b>Run on</b><span class="seg big"><button type="button" id="allCpu" data-device="cpu">CPU</button><button type="button" id="allGpu" data-device="gpu">GPU (Modal)</button></span><button type="button" id="none">Untick all</button></div>
+    <div class="hint" id="gpuNote"></div>
+    <div id="list"></div>
+  </aside>
+  <main>
+    <div id="drop" tabindex="0"></div>
+    <input type="file" id="file" accept="image/*,.svg" multiple hidden>
+    <p class="hint">Drag images anywhere on the page, press Ctrl+V, or click the box to choose files. Up to 6 images, for example a front and a side view.</p>
+    <div class="panel">
+      <div class="row" style="margin-top:0">
+        <label><input type="checkbox" id="crop" checked> Crop to drawing</label>
+        <label><input type="checkbox" id="mask" checked> Colour the drawing only</label>
+        <label>Detail <select id="size"><option value="392">fast (392)</option><option value="518" selected>normal (518)</option><option value="700">fine (700)</option></select></label>
+        <label>Show <select id="view"><option value="colour">colour</option><option value="grey">grey (white is near)</option></select></label>
+      </div>
+      <div class="row"><span class="hint">far</span><span class="bar"></span><span class="hint">near. Colours are relative to each picture. Move over a picture to read the same point in every result.</span></div>
+      <div class="row" style="margin-bottom:0"><button class="primary" id="go" disabled>Run</button><span class="hint" id="status">Loading models…</span></div>
+    </div>
+    <div class="panel scroll" id="summary" hidden style="margin-top:14px"></div>
+    <div id="grid"></div>
+  </main>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
+const MAX = 6;
+let files = [], models = [], busy = false, shown = [];
+const picked = new Set(["da2-s"]), device = {};
+const usable = (m, d) => !!m.devices[d]?.available;
+const chosen = () => models.filter(m => picked.has(m.key) && usable(m, device[m.key]));
+
+function describe(m) {
+  const d = m.devices[device[m.key]];
+  const state = !d ? "needs Modal" : d.cached ? "ready" : "downloads on first run";
+  const notes = [m.heavy && device[m.key] === "cpu" ? "heavy on CPU" : "", m.licence === "Apache-2.0" ? "" : m.licence, state];
+  return notes.filter(Boolean).join(" · ");
+}
+
+function listModels() {
+  const list = $("list"); list.replaceChildren();
+  let group;
+  for (const m of models) {
+    if (m.group !== group) list.append(el("h2", group = m.group));
+    const row = el("div", undefined, "model"), label = el("label"), box = el("input"), name = el("span", m.label);
+    box.type = "checkbox"; box.disabled = !usable(m, device[m.key]); box.checked = !box.disabled && picked.has(m.key);
+    row.classList.toggle("on", box.checked); row.classList.toggle("off", box.disabled);
+    box.onchange = () => { picked[box.checked ? "add" : "delete"](m.key); listModels(); };
+    name.append(el("small", describe(m))); label.append(box, name); row.append(label);
+    if (m.gpu_only) row.append(el("span", "GPU only", "badge"));
+    else {
+      const seg = el("span", undefined, "seg");
+      for (const d of ["cpu", "gpu"]) {
+        const b = el("button", d.toUpperCase(), device[m.key] === d ? "on" : "");
+        b.type = "button"; b.dataset.device = d; b.disabled = !usable(m, d);
+        b.title = usable(m, d) ? `Run on ${d.toUpperCase()}` : `${d.toUpperCase()} is not available`;
+        b.onclick = () => { device[m.key] = d; listModels(); };
+        seg.append(b);
+      }
+      row.append(seg);
+    }
+    list.append(row);
+  }
+  const hasGpu = models.some(m => usable(m, "gpu"));
+  $("gpuNote").textContent = hasGpu ? "GPU runs go to Modal and cost money. A cold start takes a minute or more." : "Modal is not available, so only the CPU can be used.";
+  $("allGpu").disabled = !hasGpu;
+  for (const d of ["cpu", "gpu"]) {  // lit when every model that has a choice uses it (large ones aside)
+    const both = models.filter(m => !m.heavy && usable(m, "cpu") && usable(m, "gpu"));
+    $(d === "cpu" ? "allCpu" : "allGpu").classList.toggle("on", both.length > 0 && both.every(m => device[m.key] === d));
+  }
+  ready();
+}
+
+function ready() {
+  const count = chosen().length;
+  $("go").disabled = busy || !files.length || !count;
+  if (!busy && models.length) $("status").textContent = !files.length ? "Add an image." : !count ? "Tick at least one model." : `${count} model${count > 1 ? "s" : ""}, ${files.length} image${files.length > 1 ? "s" : ""}.`;
+}
+
+for (const [id, d] of [["allCpu", "cpu"], ["allGpu", "gpu"]]) $(id).onclick = () => { for (const m of models) if (usable(m, d)) device[m.key] = d; listModels(); };
+$("none").onclick = () => { picked.clear(); listModels(); };
+
+fetch("/models").then(r => r.json()).then(data => {
+  models = data.models;
+  for (const m of models) device[m.key] = usable(m, "cpu") && !(m.heavy && usable(m, "gpu")) ? "cpu" : "gpu";  // large models start on the GPU
+  listModels();
+}).catch(e => $("status").textContent = "Could not load the models: " + e.message);
+
+// ---- images ----
+function showFiles() {
+  const drop = $("drop"); drop.replaceChildren();
+  if (!files.length) drop.append(el("div", "Drop images here, paste with Ctrl+V, or click to choose", "hint"));
+  files.forEach((f, i) => {
+    const box = el("div", undefined, "thumb"), img = el("img"), x = el("button", "✕");
+    img.src = f.url; x.type = "button"; x.title = "Remove";
+    x.onclick = e => { e.stopPropagation(); files.splice(i, 1); showFiles(); };
+    x.onkeydown = e => e.stopPropagation();
+    box.append(img, x); drop.append(box);
+  });
+  ready();
+}
+
+function add(list) {
+  const images = [...list].filter(f => f.type.startsWith("image/") || f.name.toLowerCase().endsWith(".svg"));
+  if (!images.length) { $("status").textContent = "That is not an image. To use a picture from a web page, copy the image and paste it."; return; }
+  for (const file of images) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      files.push({ url: reader.result, data: reader.result.split(",")[1], name: file.name });
+      files = files.slice(-MAX);  // a new image pushes out the oldest
+      showFiles();
+    };
+    reader.readAsDataURL(file);
+  }
+}
+
+$("drop").onclick = () => $("file").click();
+$("drop").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
+$("file").onchange = () => { add($("file").files); $("file").value = ""; };
+document.ondragover = e => { e.preventDefault(); document.body.classList.add("dragging"); };
+document.ondragleave = e => { if (!e.relatedTarget) document.body.classList.remove("dragging"); };
+document.ondrop = e => { e.preventDefault(); document.body.classList.remove("dragging"); add(e.dataTransfer.files); };
+document.onpaste = e => {
+  const text = e.clipboardData.getData("text/plain").trim();
+  if (e.clipboardData.files.length) add(e.clipboardData.files);
+  else if (/^(<\?xml|<!DOCTYPE svg|<svg)/i.test(text)) add([new File([text], "pasted.svg", { type: "image/svg+xml" })]);
+  else $("status").textContent = "The clipboard has no image in it.";
+};
+showFiles();
+
+// ---- running ----
+const COLUMNS = ["Model", "Device", "Model time (s)", "Total time (s)", "Peak memory (MB)", "Load time (s)", "Depth range (m)"];
+
+// One block per image: the input, then one picture per model.
+function figure(src, caption, extra, entry) {
+  const f = el("figure"), img = el("img"), cap = el("figcaption"), value = el("b", extra);
+  img.src = src; cap.append(el("span", caption), value); f.append(img, cap);
+  const dot = el("span", undefined, "dot"); dot.hidden = true; f.append(dot);
+  if (entry) Object.assign(entry, { img, value, dot, rest: extra });
+  img.onmousemove = e => point(entry.image, e.offsetX / img.clientWidth, e.offsetY / img.clientHeight);
+  img.onmouseleave = () => point(entry.image);
+  return f;
+}
+
+// A slot for a result that has not arrived, so every ticked model is visible from the start.
+function waiting(title) {
+  const f = el("figure"), box = el("div", "waiting", "wait"), cap = el("figcaption");
+  cap.append(el("span", title)); f.append(box, cap);
+  return f;
+}
+
+function point(image, x, y) {
+  for (const s of shown) {
+    if (s.image !== image) continue;
+    s.dot.hidden = x === undefined;
+    if (x === undefined) { s.value.textContent = s.rest; continue; }
+    s.dot.style.left = x * s.img.clientWidth + "px"; s.dot.style.top = y * s.img.clientHeight + "px";
+    if (!s.grid) continue;
+    const v = s.grid[Math.min(s.side - 1, Math.floor(y * s.side)) * s.side + Math.min(s.side - 1, Math.floor(x * s.side))];
+    s.value.textContent = v === null ? "off drawing" : s.unit === "m" ? v.toFixed(2) + " m" : Math.round(v) + "% near";
+  }
+}
+
+$("view").onchange = () => { for (const s of shown) if (s.data) s.img.src = s.data[$("view").value]; };
+
+$("go").onclick = async () => {
+  const run = chosen().map(m => ({ m, on: device[m.key] }));
+  const body = JSON.stringify({ images: files.map(f => f.data) });
+  const settings = { size: $("size").value, crop: +$("crop").checked, mask: +$("mask").checked };
+  const table = el("table"), head = table.insertRow();
+  for (const c of COLUMNS) head.append(el("th", c));
+  $("summary").replaceChildren(table); $("summary").hidden = false;
+  const cards = files.map((f, i) => {
+    const card = el("div", undefined, "panel card"), pair = el("div", undefined, "pair");
+    card.append(el("h3", `Image ${i + 1} · ${f.name}`), pair);
+    card.style.gridColumn = "1 / -1";
+    return { card, pair };
+  });
+  $("grid").replaceChildren(...cards.map(c => c.card));
+  shown = []; busy = true; ready();
+  const inputs = cards.map(c => c.pair.appendChild(waiting("Input")));
+  const slots = run.map(({ m, on }) => cards.map(c => c.pair.appendChild(waiting(`${m.label} · ${on.toUpperCase()}`))));
+  const say = (index, text, cls) => { for (const f of slots[index]) { f.firstChild.textContent = text; if (cls) f.firstChild.classList.add(cls); } };
+  let failures = 0, inputsShown = false;
+  // CPU and GPU models run side by side, so a GPU that is slow to start holds nothing else up.
+  let finished = 0;
+  const progress = () => {
+    const gpuLeft = slots.some((pictures, i) => run[i].on === "gpu" && pictures[0].isConnected);
+    $("status").textContent = `${finished} of ${run.length} done.` + (gpuLeft ? " GPU models wait for a free Modal GPU: a cold start takes a minute or more, longer if your other Modal jobs are using them." : "");
+  };
+  progress();
+  const one = async (index) => {
+    const { m, on } = run[index], title = `${m.label} · ${on.toUpperCase()}`;
+    const row = table.insertRow();
+    say(index, on === "gpu" ? "waiting for Modal…" : m.devices[on].cached ? "running…" : "downloading the weights, then running (first time only)…");
+    const query = new URLSearchParams(settings);
+    try {
+      query.set("model", m.key); query.set("device", on);
+      const response = await fetch(`/depth?${query}`, { method: "POST", body });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      m.devices[on].cached = true;
+      const s = data.stats;
+      const range = data.results[0].metres ? data.results.map(r => r.metres.join("–")).join(", ") : "no units";
+      for (const v of [m.label, on.toUpperCase(), s.inference_seconds, s.total_seconds, s.peak_memory_mb, s.load_seconds + (s.loaded_now ? "" : " (loaded)"), range]) row.insertCell().textContent = v;
+      data.results.forEach((r, i) => {
+        if (!inputsShown) { const entry = { image: i }; shown.push(entry); inputs[i].replaceWith(figure(r.input, "Input", "", entry)); }
+        const entry = { image: i, data: r, grid: r.grid, side: data.grid_side, unit: data.unit };
+        shown.push(entry);
+        slots[index][i].replaceWith(figure(r[$("view").value], title, "", entry));
+      });
+      inputsShown = true;
+    } catch (error) {
+      failures++;
+      say(index, "Failed: " + error.message, "error");
+      row.insertCell().textContent = title;
+      const cell = row.insertCell(); cell.colSpan = COLUMNS.length - 1; cell.textContent = "Failed: " + error.message; cell.className = "error";
+    }
+    finished++; progress();
+  };
+  await Promise.all(["cpu", "gpu"].map(async d => { for (const [index, r] of run.entries()) if (r.on === d) await one(index); }));
+  busy = false; listModels();
+  $("status").textContent = failures ? `Done, ${failures} of ${run.length} failed.` : "Done.";
+};
+</script>
+</html>

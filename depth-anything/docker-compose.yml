@@ -1,0 +1,20 @@
+services:
+  depth-anything:
+    build:
+      context: .
+      additional_contexts:
+        dino: ../dino/core
+    image: depth-anything
+    ports:
+      - "127.0.0.1:8089:8800"
+    cpus: 6          # leaves the rest of the machine usable
+    mem_limit: 6g
+    environment:
+      THREADS: ${THREADS:-6}
+      MODAL_CONFIG_PATH: /run/modal.toml
+      MODAL_ENVIRONMENT: ${MODAL_ENVIRONMENT:-paarth-rabbitlabs}
+    volumes:
+      - models:/models
+      - ${HOME}/.modal.toml:/run/modal.toml:ro   # your Modal login, for GPU runs
+volumes:
+  models:
