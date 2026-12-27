@@ -1,0 +1,110 @@
+[
+ {
+  "model": "anime",
+  "name": "front",
+  "variant": "plain",
+  "seed": 0,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, a young man with spiky hair, open jacket, sash, shorts and sandals, a straw hat on his back, white background",
+  "seconds": 4.05,
+  "peak_mib": 3445
+ },
+ {
+  "model": "anime",
+  "name": "front",
+  "variant": "plain",
+  "seed": 1,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, a young man with spiky hair, open jacket, sash, shorts and sandals, a straw hat on his back, white background",
+  "seconds": 2.5,
+  "peak_mib": 3444
+ },
+ {
+  "model": "anime",
+  "name": "front",
+  "variant": "named",
+  "seed": 0,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, a young man with spiky hair, open jacket, sash, shorts and sandals, a straw hat on his back, white background, black hair, red jacket, yellow sash, blue shorts with white cuffs, straw hat with a red band, light skin, plain white background",
+  "seconds": 2.5,
+  "peak_mib": 3444
+ },
+ {
+  "model": "anime",
+  "name": "side",
+  "variant": "plain",
+  "seed": 0,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, a young man seen from the side, spiky hair, jacket, sash, shorts and sandals, a straw hat on his back, white background",
+  "seconds": 2.58,
+  "peak_mib": 3458
+ },
+ {
+  "model": "anime",
+  "name": "side",
+  "variant": "plain",
+  "seed": 1,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, a young man seen from the side, spiky hair, jacket, sash, shorts and sandals, a straw hat on his back, white background",
+  "seconds": 2.55,
+  "peak_mib": 3458
+ },
+ {
+  "model": "anime",
+  "name": "side",
+  "variant": "named",
+  "seed": 0,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, a young man seen from the side, spiky hair, jacket, sash, shorts and sandals, a straw hat on his back, white background, black hair, red jacket, yellow sash, blue shorts with white cuffs, straw hat with a red band, light skin, plain white background",
+  "seconds": 2.55,
+  "peak_mib": 3458
+ },
+ {
+  "model": "anime",
+  "name": "boy",
+  "variant": "plain",
+  "seed": 0,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, an angry boy pointing a finger, t-shirt, trousers and sneakers, white background",
+  "seconds": 4.69,
+  "peak_mib": 4025
+ },
+ {
+  "model": "anime",
+  "name": "boy",
+  "variant": "plain",
+  "seed": 1,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, an angry boy pointing a finger, t-shirt, trousers and sneakers, white background",
+  "seconds": 4.6,
+  "peak_mib": 4025
+ },
+ {
+  "model": "anime",
+  "name": "boy",
+  "variant": "named",
+  "seed": 0,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, an angry boy pointing a finger, t-shirt, trousers and sneakers, white background, brown hair, green t-shirt, blue jeans, red and white sneakers, light skin, plain white background",
+  "seconds": 4.65,
+  "peak_mib": 4025
+ },
+ {
+  "model": "anime",
+  "name": "manga",
+  "variant": "plain",
+  "seed": 0,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, a laughing young man in a straw hat holding up meat on a bone, open shirt, rolled trousers, sandals, white background",
+  "seconds": 3.63,
+  "peak_mib": 3711
+ },
+ {
+  "model": "anime",
+  "name": "manga",
+  "variant": "plain",
+  "seed": 1,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, a laughing young man in a straw hat holding up meat on a bone, open shirt, rolled trousers, sandals, white background",
+  "seconds": 3.54,
+  "peak_mib": 3711
+ },
+ {
+  "model": "anime",
+  "name": "manga",
+  "variant": "named",
+  "seed": 0,
+  "prompt": "masterpiece, best quality, anime, flat color, cel shading, a laughing young man in a straw hat holding up meat on a bone, open shirt, rolled trousers, sandals, white background, black hair, red shirt, yellow sash, blue jeans with white cuffs, straw hat with a red band, light skin, plain white background",
+  "seconds": 3.56,
+  "peak_mib": 3711
+ }
+]
