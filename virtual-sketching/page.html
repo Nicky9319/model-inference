@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Virtual sketching</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0 auto; max-width: 1700px; padding: 16px 24px; }
+  h1 { font-size: 1.3rem; margin: 0 0 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 10px 0; }
+  button, select, input { font: inherit; }
+  button { padding: 4px 12px; cursor: pointer; }
+  button:disabled { cursor: default; }
+  .tasks label { display: inline-block; border: 1px solid #8888; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+  .tasks label:has(:checked) { border-color: Highlight; background: #8882; }
+  .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+  .panel { min-width: 0; }
+  .panel header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; min-height: 34px; margin-bottom: 6px; }
+  .stage { display: flex; align-items: center; justify-content: center; height: max(360px, calc(100vh - 330px));
+           border: 2px dashed #8888; border-radius: 10px; overflow: hidden; text-align: center; }
+  .stage.filled { border-style: solid; border-width: 1px; background: white; }
+  .stage img, .stage svg { width: 100%; height: 100%; object-fit: contain; }
+  .stage .empty { padding: 20px; }
+  #drop { cursor: pointer; }
+  #drop:focus-within, body.dragging #drop { border-color: Highlight; border-style: dashed; border-width: 3px; }
+  #file { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .scrub { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+  .scrub input { flex: 1; }
+  .scrub output { min-width: 11em; text-align: right; }
+  #graph { width: 100%; height: 150px; border: 1px solid #8884; border-radius: 6px; cursor: crosshair; }
+  .downloads { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; }
+  #history { display: flex; gap: 8px; overflow-x: auto; margin-top: 10px; }
+  #history button { padding: 2px; background: white; border: 2px solid #8884; border-radius: 6px; flex: none; }
+  #history button[aria-current="true"] { border-color: Highlight; }
+  #history img { display: block; width: 76px; height: 76px; object-fit: contain; }
+  #samples img { width: 64px; height: 64px; object-fit: contain; background: white; }
+  #samples button { padding: 2px; }
+  .muted { opacity: .7; font-size: .9rem; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Virtual sketching: picture to pen strokes</h1>
+
+<div class="row tasks" role="radiogroup" aria-label="Task">
+  <label><input type="radio" name="task" value="clean" checked> Line art to vector</label>
+  <label><input type="radio" name="task" value="rough"> Clean up a rough sketch</label>
+  <label><input type="radio" name="task" value="face"> Face photo to line drawing</label>
+  <span id="hint" class="muted"></span>
+</div>
+
+<div class="row">
+  <label id="sizeBox">Longest side
+    <select id="size"><option>384</option><option>512</option><option>768</option><option selected>1024</option><option>1536</option><option>2048</option></select> px</label>
+  <label id="whiteBox" title="Pixels at least this light are treated as blank paper">Paper cut-off
+    <input id="white" type="number" min="1" max="255" value="240" style="width:5em"></label>
+  <label title="Same seed, picture and settings give the same start points. Leave empty for a new one each time.">Seed
+    <input id="seed" type="number" min="0" placeholder="random" style="width:7em"></label>
+  <button id="run" disabled>Draw again</button>
+  <button id="stop" hidden>Stop</button>
+  <strong id="status" role="status"></strong>
+</div>
+
+<div class="panels">
+  <section class="panel">
+    <header>
+      <span><strong>Your picture</strong> <span id="name" class="muted"></span></span>
+      <label id="seenBox" hidden><input type="checkbox" id="seen"> Show what the model reads</label>
+    </header>
+    <label id="drop" class="stage">
+      <span class="empty"><strong>Paste with Ctrl+V</strong><br>or drag and drop anywhere, or click to choose a file</span>
+      <img id="input" alt="Your picture" hidden>
+      <input type="file" id="file" accept=".svg,image/*">
+    </label>
+  </section>
+  <section class="panel">
+    <header>
+      <strong>Drawing</strong>
+      <span id="tools" hidden>
+        <select id="view" aria-label="View"><option value="png">Model's line widths</option><option value="svg">SVG strokes</option><option value="colour">SVG, coloured by order</option></select>
+        <button id="replay">Replay</button>
+      </span>
+    </header>
+    <div class="stage" id="drawing"></div>
+    <div class="scrub" id="scrubBox" hidden>Steps
+      <input type="range" id="scrub" min="0" value="0" aria-label="Intermediate results">
+      <output id="at"></output>
+    </div>
+    <div id="graphBox" hidden>
+      <div class="muted">Difference from your picture (lower is closer). Click to see the drawing at that point.</div>
+      <canvas id="graph" role="img" aria-label="Difference from the picture against strokes"></canvas>
+    </div>
+    <div class="downloads" id="downloads" hidden>Download:
+      <a id="dlPng">PNG</a><a id="dlSvg">SVG (per stroke)</a><a id="dlCluster">SVG (joined curves)</a><a id="dlNpz">NPZ</a>
+    </div>
+    <p id="info" class="muted"></p>
+  </section>
+</div>
+<div id="history" aria-label="Earlier results"></div>
+<details class="row">
+  <summary>Try one of the authors' samples</summary>
+  <div id="samples" class="row"></div>
+</details>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const HINTS = {
+    clean: 'For clean black lines on white. Colour and grey shading are read as ink.',
+    rough: 'For pencil sketches with loose or repeated lines.',
+    face: 'For a cropped, front-facing face photo. Resized to 256 px; draws the face only, not hair.',
+  };
+  const task = () => document.querySelector('[name=task]:checked').value;
+  let current = null;   // the picture last dropped, pasted or chosen
+  let job = null;       // id of the drawing in progress
+  let shown = null;     // the result on screen
+  let original = null;  // object URL of the current picture
+  let next = false;     // a new picture arrived while drawing: draw it after stopping
+  let steps = { frames: [], curve: [] }; // intermediate results of the run on screen
+  let timers = [];
+
+  function showTask() {
+    $('hint').textContent = HINTS[task()];
+    $('sizeBox').hidden = task() === 'face';
+    $('whiteBox').hidden = task() !== 'clean';
+  }
+  document.querySelectorAll('[name=task]').forEach((r) => r.addEventListener('change', showTask));
+  showTask();
+
+  const isSvg = (file) => file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
+  function use(file) {
+    if (!file || !(isSvg(file) || file.type.startsWith('image/'))) {
+      $('status').textContent = 'That is not a picture file. To use one from a web page, copy the image and paste it here.';
+      return;
+    }
+    current = file;
+    original = URL.createObjectURL(isSvg(file) ? new Blob([file], { type: 'image/svg+xml' }) : file);
+    shown = null;
+    $('name').textContent = file.name;
+    showInput(original);
+    $('seenBox').hidden = true;
+    for (const b of $('history').children) b.setAttribute('aria-current', false);
+    clearDrawing();
+    if (job) { next = true; cancel(); } else run();
+  }
+  function showInput(src) {
+    $('input').src = src;
+    $('input').hidden = false;
+    $('drop').classList.add('filled');
+    $('drop').querySelector('.empty').hidden = true;
+  }
+  function showSteps(run, index) {
+    steps = run;
+    const n = run.frames.length;
+    $('scrubBox').hidden = !n;
+    $('graphBox').hidden = run.curve.length < 2;
+    $('scrub').max = Math.max(0, n - 1);
+    $('scrub').value = index;
+    label(index);
+  }
+  function label(index) {
+    const frame = steps.frames[index];
+    if (!frame) return;
+    const near = steps.curve.reduce((a, c) => Math.abs(c[0] - frame.step) < Math.abs(a[0] - frame.step) ? c : a, steps.curve[0] || [0, null]);
+    $('at').textContent = `${frame.step} strokes` + (near[1] === null ? '' : `, ${near[1].toFixed(4)}`);
+    plot(frame.step);
+  }
+  function plot(mark) {
+    const c = $('graph'), curve = steps.curve;
+    if ($('graphBox').hidden) return;
+    const w = c.width = c.clientWidth, h = c.height = c.clientHeight, g = c.getContext('2d');
+    const last = curve[curve.length - 1][0] || 1, top = Math.max(...curve.map((p) => p[1])) || 1;
+    const x = (s) => 4 + (w - 8) * s / last, y = (v) => h - 16 - (h - 30) * v / top;
+    const ink = getComputedStyle(c).color;
+    g.strokeStyle = g.fillStyle = ink;
+    g.font = '12px system-ui';
+    g.fillText(top.toFixed(3), 4, 11);
+    g.fillText('0', 4, h - 4);
+    g.fillText(`${last} strokes`, w - 80, h - 4);
+    g.globalAlpha = .4;
+    g.fillRect(x(mark), 14, 1, h - 30);
+    g.globalAlpha = 1;
+    g.strokeStyle = '#3b82f6';
+    g.lineWidth = 2;
+    g.beginPath();
+    curve.forEach((p, i) => i ? g.lineTo(x(p[0]), y(p[1])) : g.moveTo(x(p[0]), y(p[1])));
+    g.stroke();
+  }
+  function jump(index) {
+    const frame = steps.frames[index];
+    if (!frame) return;
+    timers.forEach(clearTimeout);
+    picture(frame.png, `Drawing after ${frame.step} strokes`);
+    $('scrub').value = index;
+    label(index);
+  }
+  $('scrub').addEventListener('input', () => jump(Number($('scrub').value)));
+  $('graph').addEventListener('click', (e) => {
+    const step = e.offsetX / $('graph').clientWidth * steps.curve[steps.curve.length - 1][0];
+    let best = 0;
+    steps.frames.forEach((f, i) => { if (Math.abs(f.step - step) < Math.abs(steps.frames[best].step - step)) best = i; });
+    jump(best);
+  });
+  window.addEventListener('resize', () => label(Number($('scrub').value)));
+
+  function clearDrawing() {
+    timers.forEach(clearTimeout);
+    $('scrubBox').hidden = $('graphBox').hidden = true;
+    $('drawing').replaceChildren();
+    $('drawing').classList.remove('filled');
+    $('tools').hidden = $('downloads').hidden = true;
+    $('info').textContent = '';
+  }
+  function picture(src, alt) {
+    const img = new Image();
+    img.src = src;
+    img.alt = alt;
+    $('drawing').replaceChildren(img);
+    $('drawing').classList.add('filled');
+  }
+  const cancel = () => job && job !== 'starting' && api('/cancel/' + job, { method: 'POST', headers: { 'X-UI': '1' } });
+
+  async function api(path, options) {
+    const res = await fetch(path, options);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    return data;
+  }
+
+  async function run() {
+    if (!current || job) return;
+    job = 'starting';
+    const source = original;
+    $('run').disabled = true;
+    clearDrawing();
+    $('status').textContent = 'Sending...';
+    try {
+      const query = new URLSearchParams({ task: task(), max_side: $('size').value, white_point: $('white').value, seed: $('seed').value });
+      job = (await api('/run?' + query, { method: 'POST', headers: { 'X-UI': '1' }, body: current })).id;
+      $('stop').hidden = false;
+      if (next) cancel();
+      const run = { frames: [], curve: [] };
+      let follow = true; // stay on the newest step until the slider is moved back
+      for (;;) {
+        const state = await api('/job/' + job + '?frames=' + run.frames.length);
+        if (run.frames.length) follow = Number($('scrub').value) >= run.frames.length - 1;
+        run.frames.push(...state.frames);
+        run.curve = state.curve;
+        if (state.result) state.result.run = run;
+        if (state.state === 'done' && !next) { keep(state.result, source); $('status').textContent = `Done in ${state.result.info.draw_seconds} s.`; break; }
+        if (state.state === 'done') break;
+        if (state.state === 'failed') throw new Error(state.error);
+        if (state.state === 'cancelled') { $('status').textContent = 'Stopped.'; break; }
+        $('status').textContent = state.state === 'waiting' ? 'Waiting for the drawing before this one...'
+          : `Drawing: ${state.steps} strokes so far, ${state.seconds} s.`;
+        if (run.frames.length && !next && source === original) {
+          const index = follow ? run.frames.length - 1 : Number($('scrub').value);
+          showSteps(run, index);
+          if (follow) picture(run.frames[index].png, 'Drawing so far');
+        }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    } catch (err) {
+      $('status').textContent = err.message;
+    } finally {
+      job = null;
+      $('run').disabled = !current;
+      $('stop').hidden = true;
+      if (next) { next = false; run(); }
+    }
+  }
+
+  function keep(result, source) {
+    result.original = source;
+    const thumb = document.createElement('button');
+    const img = new Image();
+    img.src = result.output;
+    img.alt = `Result, ${result.info.task}, seed ${result.info.seed}`;
+    thumb.title = img.alt;
+    thumb.append(img);
+    thumb.addEventListener('click', () => show(result, thumb));
+    $('history').prepend(thumb);
+    while ($('history').children.length > 20) $('history').lastChild.remove();
+    show(result, thumb);
+  }
+
+  function show(result, thumb) {
+    shown = result;
+    for (const b of $('history').children) b.setAttribute('aria-current', b === thumb);
+    showInput($('seen').checked ? result.input : result.original);
+    $('seenBox').hidden = false;
+    const url = (text) => URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }));
+    [$('dlSvg'), $('dlCluster')].forEach((a) => a.href && URL.revokeObjectURL(a.href));
+    $('dlPng').href = result.output;
+    $('dlSvg').href = url(result.svg);
+    $('dlCluster').href = url(result.svg_cluster);
+    $('dlNpz').href = result.npz;
+    const stem = `sketch-${result.info.task}-${result.info.seed}`;
+    for (const [id, end] of [['dlPng', '.png'], ['dlSvg', '.svg'], ['dlCluster', '-curves.svg'], ['dlNpz', '.npz']]) $(id).download = stem + end;
+    const i = result.info;
+    $('info').textContent = `${i.width}x${i.height} px, ${i.strokes_drawn} strokes drawn (${i.steps} predicted) from ${i.rounds} start points, ${i.draw_seconds} s on ${i.device}, seed ${i.seed}.`;
+    $('tools').hidden = $('downloads').hidden = false;
+    showSteps(result.run, result.run.frames.length - 1);
+    draw();
+  }
+
+  // The SVG is written by the server from stroke coordinates only, so it is safe to put in the page.
+  function svgNode(colour) {
+    const node = document.importNode(new DOMParser().parseFromString(shown.svg, 'image/svg+xml').documentElement, true);
+    const paths = node.querySelectorAll('path');
+    if (colour) paths.forEach((p, n) => p.setAttribute('stroke', `hsl(${240 - 240 * n / Math.max(1, paths.length - 1)} 90% 45%)`));
+    return node;
+  }
+  function draw() {
+    timers.forEach(clearTimeout);
+    timers = [];
+    if ($('view').value === 'png') {
+      picture(shown.output, 'Drawing');
+    } else {
+      $('drawing').replaceChildren(svgNode($('view').value === 'colour'));
+      $('drawing').classList.add('filled');
+    }
+  }
+  $('seen').addEventListener('change', () => shown && showInput($('seen').checked ? shown.input : shown.original));
+  function replay() {
+    if ($('view').value === 'png') $('view').value = 'svg';
+    draw();
+    const paths = [...$('drawing').querySelectorAll('path')];
+    paths.forEach((p) => p.style.visibility = 'hidden');
+    const step = Math.min(30, 8000 / Math.max(1, paths.length)); // at most 8 s for the whole drawing
+    paths.forEach((p, n) => timers.push(setTimeout(() => p.style.visibility = '', n * step)));
+  }
+  $('view').addEventListener('change', draw);
+  $('replay').addEventListener('click', replay);
+  $('run').addEventListener('click', run);
+  $('stop').addEventListener('click', cancel);
+
+  $('file').addEventListener('change', () => {
+    if ($('file').files[0]) use($('file').files[0]);
+    $('file').value = ''; // so the same file can be chosen again
+  });
+  // Accept a drop anywhere on the page, so a near miss does not open the file in the tab.
+  document.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    document.body.classList.remove('dragging');
+    use(e.dataTransfer.files[0]);
+  });
+  document.addEventListener('paste', (e) => {
+    const file = e.clipboardData.files[0];
+    const text = e.clipboardData.getData('text/plain').trim();
+    if (file) use(file);
+    else if (/^(<\?xml|<!DOCTYPE svg|<svg)/i.test(text)) use(new File([text], 'pasted.svg', { type: 'image/svg+xml' }));
+    else if (!e.target.matches('input')) $('status').textContent = 'The clipboard has no picture in it.';
+  });
+
+  const SAMPLE_TASK = { clean_line_drawings: 'clean', rough_sketches: 'rough', faces: 'face' };
+  api('/samples').then((names) => names.forEach((name) => {
+    const button = document.createElement('button');
+    const img = new Image();
+    img.src = '/sample/' + name;
+    img.loading = 'lazy';
+    img.alt = button.title = name;
+    button.append(img);
+    button.addEventListener('click', async () => {
+      document.querySelector(`[name=task][value=${SAMPLE_TASK[name.split('/')[0]]}]`).checked = true;
+      showTask();
+      const blob = await (await fetch('/sample/' + name)).blob();
+      use(new File([blob], name.split('/')[1], { type: 'image/png' }));
+    });
+    $('samples').append(button);
+  }));
+</script>
+</body>
+</html>

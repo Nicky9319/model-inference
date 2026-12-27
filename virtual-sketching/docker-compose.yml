@@ -1,0 +1,14 @@
+services:
+  virtual-sketching:
+    build: .
+    image: model-inference/virtual-sketching:local
+    container_name: virtual-sketching
+    restart: unless-stopped
+    mem_limit: 4g
+    cpus: 4
+    environment:
+      THREADS: "4"
+      OMP_NUM_THREADS: "4"
+    ports:
+      # Bound to this machine only: the page has no sign-in.
+      - "127.0.0.1:${SKETCH_PORT:-8093}:8800"
